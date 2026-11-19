@@ -16,7 +16,7 @@ export const publishErrors: Record<string, string> = {
   existing_publication:'종료를 확인할 수 없는 원격 작업이 있습니다. 기존 작업을 확인한 뒤 다시 준비하세요.',
   publication_active:'이 영상에 진행 중인 작업이 있습니다. 완료 후 다시 준비하세요.',
   previous_unconfirmed:'이전 요청의 접수 여부 또는 종료 결과를 확인하지 못했습니다. 새 실행을 차단했습니다.',
-  remote_changed:'최초 조회 후 편집 저장 버전이 변경되었습니다. 실행이 중단되었습니다.',
+  remote_changed:'확인 이후 InfoX 저장본이 변경되었습니다. 최신본을 검토한 뒤 다시 체크하세요.',
   stream_unavailable:'진행 채널 연결을 확인하지 못했습니다. 후속 요청을 중단했습니다.',
   stream_overflow:'진행 이벤트를 모두 확인할 수 없어 중단했습니다.',
   stream_unrecognized:'현재 작업의 진행 이벤트 형식을 확인하지 못했습니다.',
@@ -175,19 +175,48 @@ export class PublishingControl {
   }
   async start() {
     if(!this.canStart.value || !this.runId) return
-    this.busy.value=true; this.uncertain.value=true; this.error.value=''
-    const epoch=this.epoch, id=this.runId, previous=this.record.value?.id
+    this.busy.value=true; this.error.value=''
+    const epoch=this.epoch, draft=this.draftEpoch, id=this.runId, previous=this.record.value?.id
     const day=this.marketDate.value
     const reviewed_remote_updated_at=this.reviewedVersion!
-    this.resetReview()
-    this.preparing.value=false; this.charge.value=null; this.draftEpoch++
+    let sent=false
     try {
+      // A checked save may have changed in the editor since the confirmation.
+      // This is read-only; a failed preview must not become an ambiguous POST.
+      const preview=await this.port.infoxPublicationPreview(id)
+      if(epoch!==this.epoch || draft!==this.draftEpoch || !this.previewAllowed ||
+        !this.reviewConfirmed.value || this.reviewedVersion!==reviewed_remote_updated_at) return
+      this.charge.value=preview
+      if(preview.latest_publication_id!==(previous ?? null)) {
+        this.resetReview(); this.error.value='게시 기록이 변경되었습니다. 최신 회차를 다시 불러오세요.'
+        const latest=await this.port.latestInfoxPublication(id)
+        if(epoch!==this.epoch || draft!==this.draftEpoch) return
+        if(latest.publication && latest.publication.id===preview.latest_publication_id) {
+          this.preparing.value=false; this.charge.value=null; this.draftEpoch++
+          this.apply(latest.publication)
+        }
+        return
+      }
+      if(!preview.available || !preview.can_start || !preview.remote_updated_at) {
+        this.resetReview()
+        this.error.value=publishErrors[preview.blocked_reason ?? ''] ?? '최신 저장본을 확인하지 못했습니다. 다시 확인하세요.'
+        return
+      }
+      if(preview.remote_updated_at!==reviewed_remote_updated_at) {
+        this.resetReview(); this.error.value=publishErrors.remote_changed!; return
+      }
       const input={intent_id:crypto.randomUUID(),market_date:day,review_confirmed:true,reviewed_remote_updated_at}
+      this.resetReview()
+      this.preparing.value=false; this.charge.value=null; this.draftEpoch++
+      this.uncertain.value=true; sent=true
       const r=previous ? await this.port.rerenderInfoxPublication(id,{...input,previous_publication_id:previous}) :
         await this.port.startInfoxPublication(id,input)
       if(epoch===this.epoch) {this.uncertain.value=false; this.apply(r)}
     } catch (error) {
       if(epoch!==this.epoch) return
+      if(!sent) {
+        this.resetReview(); this.error.value='최신 저장본 조회에 실패했습니다. 검토 완료를 다시 확인하세요.'; return
+      }
       this.error.value='접수 응답을 확인하지 못했습니다. 기존 게시 기록을 조회하며 요청을 다시 보내지 않습니다.'
       try {
         const result=await this.port.latestInfoxPublication(id)

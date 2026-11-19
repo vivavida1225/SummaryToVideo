@@ -1,5 +1,6 @@
 """Real local FastAPI + Edge; synthetic InfoX and clipboard, zero external calls."""
 import asyncio
+import argparse
 import copy
 import json
 import shutil
@@ -32,6 +33,18 @@ def scenario(playwright, root, mode):
                 runs,run=pool.submit(verified,project).result()
         fake=PublishClient(fail=mode.removeprefix('failure_') if mode.startswith('failure_') else None,
                            lost='render' if mode=='lost_ack' else None, early=True)
+        edited={'version':'2026-11-04T00:00:00Z'}
+        if mode in ('voice_review','review_changed'):
+            fake.logs=[{'task_id':'voice-1','state':'generate_voice_fast_start'},
+                       {'task_id':'voice-2','state':'generate_voice_split_scene_end'}]
+            read_state=fake.video_state
+            async def edited_state(video_id):
+                state=await read_state(video_id)
+                state.update(updated_at=edited['version'],video={'duration':74.5,'frameRate':30,
+                    'durationInFrames':2235,'scenes':[{'durationInFrames':2235,
+                        'voiceover':{'content':'수정 대본','audio_duration':74.5,'segment_captions':[]}}]})
+                return state
+            fake.video_state=edited_state
         if mode=='initialization':
             observed=json.loads((root/'tests/fixtures/infox_publishing/initialization-2026-11-05.json').read_text(encoding='utf-8'))
             operation=fake.operation
@@ -131,6 +144,15 @@ def scenario(playwright, root, mode):
             confirmation.check()
             expect(button).to_be_enabled()
             panel.get_by_label('게시 기준일').fill('2026-11-04')
+            if mode=='review_changed':
+                edited['version']='2026-11-04T00:00:01Z'
+                button.click()
+                expect(confirmation).not_to_be_checked()
+                expect(button).to_be_disabled()
+                expect(page.get_by_text('확인 이후 InfoX 저장본이 변경되었습니다. 최신본을 검토한 뒤 다시 체크하세요.',exact=True)).to_be_visible()
+                assert not posts and not fake.calls
+                confirmation.check()
+                expect(button).to_be_enabled()
             other=None
             if mode=='duplicate':
                 other=context.new_page(); other.goto(url,wait_until='networkidle')
@@ -232,6 +254,9 @@ def scenario(playwright, root, mode):
             if mode=='success':
                 images=root/'work/first-publish'; images.mkdir(parents=True,exist_ok=True)
                 page.locator('.infox-preparation').screenshot(path=str(images/'publish-panel.png'))
+            if mode in ('voice_review','review_changed'):
+                images=root/'.runtime/voice-review-qa'; images.mkdir(parents=True,exist_ok=True)
+                page.locator('.infox-preparation').screenshot(path=str(images/f'{mode}.png'))
         finally:
             gate.set()
             if browser: browser.close()
@@ -240,12 +265,16 @@ def scenario(playwright, root, mode):
 
 def main():
     root=Path(__file__).resolve().parents[1]
+    modes=('warning','success','initialization','failure_render','failure_metadata_generate','failure_metadata_update','failure_upload',
+           'lost_ack','duplicate','reload','restart','clipboard_failure',
+           'rerender','rerender_duplicate','rerender_lost_response','voice_review','review_changed')
+    parser=argparse.ArgumentParser()
+    parser.add_argument('--mode',action='append',choices=modes)
+    selected=parser.parse_args().mode or modes
     with sync_playwright() as playwright:
-        for mode in ('warning','success','initialization','failure_render','failure_metadata_generate','failure_metadata_update','failure_upload',
-                     'lost_ack','duplicate','reload','restart','clipboard_failure',
-                     'rerender','rerender_duplicate','rerender_lost_response'):
+        for mode in selected:
             scenario(playwright,root,mode)
-    print('PASS: 15 publication browser scenarios; external requests 0.',flush=True)
+    print(f'PASS: {len(selected)} publication browser scenarios; external requests 0.',flush=True)
 
 
 if __name__=='__main__': main()

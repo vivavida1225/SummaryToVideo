@@ -5,10 +5,29 @@ from .tracking import file_fingerprint, parse_youtube_share_url, verify_publish_
 from .models import TERMINAL
 
 
+# Observed InfoX editor history labels these as completed voice edits, including
+# the misleading fast_start name. Do not generalize to unknown voice states.
+COMPLETED_EDIT_STATES = frozenset(('generate_voice_fast_start', 'generate_voice_split_scene_end'))
+
+
+def is_completed_edit(log):
+    return log['state'] in COMPLETED_EDIT_STATES
+
+
+def edit_task_ids(logs):
+    return tuple(sorted(log['task_id'] for log in logs if is_completed_edit(log)))
+
+
+def has_remote_render(logs):
+    return any(log['state'] != 'videosgenerationend' and not is_completed_edit(log) for log in logs)
+
+
 def history_block_reason(logs, draft_task_id):
     completed_times = []
     for log in logs:
         state = log['state']
+        if is_completed_edit(log):
+            continue
         if state in ('start', 'workerstart', 'generate_metainfo_youtube_start', 'info', 'upload_youtube_start'):
             return 'publication_active'
         if state == 'videosgenerationend':

@@ -23,6 +23,10 @@ InfoX에서 편집 내용을 저장한 뒤 로컬 앱의 **편집 완료 · 렌�
 
 최초 조회와 렌더 직전 저장 버전·권한·기존 작업을 확인합니다. 기존 완료 이력은 허용하고 진행 중·미지원·접수 불명확 작업은 차단합니다. API의 조건부 렌더 버전 인자는 확인되지 않아 렌더 시작 이후 외부 편집을 서버에서 잠그는 기능은 없습니다.
 
+수기 검토 확인 체크는 최신 InfoX 저장본에 적용합니다. 체크 전에 음성을 재생성하여 전체 영상·장면 길이·자막 시간이 달라져도 생성 당시 상태와 비교해 차단하지 않습니다. `generate_voice_fast_start`와 `generate_voice_split_scene_end`는 확인된 음성 편집 완료 이력으로 취급하며 게시 준비·확인 체크·실행·렌더 직전 검사 모두에 같은 기준을 적용합니다. 이력 목록에서 음성 편집 ID만 추가되거나 없어져도 렌더를 막지 않으며, 전체 ID는 새 요청의 응답 ID 검증용으로 보존합니다.
+
+체크 후 렌더 버튼을 누를 때 최신 저장본과 게시 조건을 읽기 조회로 다시 확인합니다. 저장 버전이 바뀌면 체크를 해제하고 **확인 이후 InfoX 저장본이 변경되었습니다. 최신본을 검토한 뒤 다시 체크하세요.**를 표시하며 게시 POST를 보내지 않습니다. 서버에서도 렌더 직전 버전을 다시 검사합니다. 진행 중 렌더·업로드, 알 수 없는 다른 작업, 접수 불명확은 계속 차단합니다.
+
 ## 저장·복원과 보안
 
 기존 SQLite의 publications, publication_intents에 회차별 기록을 저장합니다. 영상별 진행 회차를 하나로 제한하고 intent와 본문 digest를 하나의 트랜잭션으로 연결합니다. version CAS로 의도를 획득한 소유자만 전송합니다. 401/403/타임아웃에도 변경 요청은 재전송하지 않습니다. 네트워크 요청 중 DB 트랜잭션을 열어두지 않습니다.
@@ -42,7 +46,7 @@ SSE를 먼저 연결하고 작업 응답 전 이벤트도 최대 512건의 유�
 - GET /api/infox-publications/{id}
 - POST /api/infox-publications/{id}/copy-link, 본문 {}
 
-시작 본문은 UUID intent_id와 YYYY-MM-DD market_date만 받습니다. 클라이언트의 video_id, 임의 URL, privacy 입력은 거부합니다.
+시작 본문은 UUID `intent_id`, YYYY-MM-DD `market_date`, `review_confirmed: true`, `reviewed_remote_updated_at`을 받습니다. 재렌더는 `previous_publication_id`도 필요합니다. 클라이언트의 video_id, 임의 URL, privacy 입력은 거부합니다. 스냅샷의 `baseline_edit_task_ids`는 서버가 채우며 기존 기록에서는 빈 목록으로 읽습니다.
 
 ## 근거와 검증
 

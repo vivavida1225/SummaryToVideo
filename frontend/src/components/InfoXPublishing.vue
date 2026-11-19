@@ -43,9 +43,11 @@ const chargeLabel = computed(() => !charge.value?.available ? '확인 중 또는
     </dl>
     <label v-if="drafting" class="infox-review-confirmation">
       <input type="checkbox" :checked="reviewConfirmed" :disabled="!editorEligible(run) || busy || loading || uncertain"
+        :aria-describedby="'publish-review-help-' + run.id"
         @change="control.confirmReview(($event.target as HTMLInputElement).checked)" />
       InfoX에서 검토·수정 후 저장했으며, 현재 영상으로 게시합니다
     </label>
+    <p v-if="drafting" :id="'publish-review-help-' + run.id" class="infox-guide">음성 재생성, 영상·장면 길이와 자막 타이밍 변경을 포함한 현재 저장본을 확인합니다. 체크 이후 저장본이 바뀌면 다시 확인해야 합니다.</p>
     <p v-if="record?.snapshot.review_confirmed_at">수기 검토 확인: {{ new Date(record.snapshot.review_confirmed_at).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' }) }}</p>
     <p v-if="drafting && charge?.blocked_reason" class="inline-error" role="alert">{{ publishErrors[charge.blocked_reason] ?? '게시 조건을 확인하지 못했습니다. 다시 준비하세요.' }}</p>
     <div v-if="record" class="infox-publish-status" aria-live="polite">

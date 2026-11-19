@@ -59,6 +59,7 @@ class PublishSnapshot(StrictModel):
     privacy_status: Literal['unlisted'] = 'unlisted'
     remote_updated_at: str | None = None
     baseline_remote_task_ids: tuple[str, ...] = ()
+    baseline_edit_task_ids: tuple[str, ...] = ()
     review_confirmed_at: str | None = None
     reviewed_remote_updated_at: str | None = None
     review_warning_codes: tuple[str, ...] = ()

@@ -11,7 +11,7 @@ from ..run_models import RunError
 from ..save_models import remote_version
 from .models import TERMINAL, PublishTimeouts
 from .tracking import history_logs, normalize_publish_event, parse_youtube_share_url, verify_publish_stage
-from .preflight import history_block_reason, previous_block_reason
+from .preflight import history_block_reason, previous_block_reason, edit_task_ids, has_remote_render
 
 
 class PublishStop(Exception):
@@ -72,7 +72,7 @@ class PublicationManager:
                 async with asyncio.timeout(self.timeouts.preflight):
                     version, logs = await self._inspect(client, run, context=context)
                     context['remote_updated_at'] = version
-                    context['has_remote_render'] = any(log['state'] != 'videosgenerationend' for log in logs)
+                    context['has_remote_render'] = has_remote_render(logs)
                     result = await self._read(client.render_charge_preview(run.video_id))
             charge = charge_summary(result)
             return {**charge, **context, 'can_start': charge['available'],
@@ -93,7 +93,7 @@ class PublicationManager:
         except ValueError:
             raise PublishStop('preflight_unconfirmed') from None
         if context is not None:
-            context['has_remote_render'] = any(log['state'] != 'videosgenerationend' for log in logs)
+            context['has_remote_render'] = has_remote_render(logs)
         # Check local acceptance uncertainty even if the remote list looks idle.
         records = [old for old in self.store.history(run.id) if old.id != ignore_id]
         reason = previous_block_reason(records, history) or history_block_reason(logs, run.task_id)
@@ -114,7 +114,8 @@ class PublicationManager:
         if not charge['available']:
             raise PublishStop('preflight_unconfirmed')
         return self._transition(r, snapshot={**r.snapshot.model_dump(), 'remote_updated_at': version,
-            'baseline_remote_task_ids': tuple(sorted(log['task_id'] for log in logs))})
+            'baseline_remote_task_ids': tuple(sorted(log['task_id'] for log in logs)),
+            'baseline_edit_task_ids': edit_task_ids(logs)})
 
     async def _pump(self, client, video_id, queue, connected, health):
         last_id = ''
@@ -244,8 +245,18 @@ class PublicationManager:
                     reason = history_block_reason(logs, self.store.run_store.get(r.run_id).task_id)
                     if reason:
                         raise PublishStop(reason)
-                    if tuple(sorted(log['task_id'] for log in logs)) != r.snapshot.baseline_remote_task_ids:
+                    current_ids = {log['task_id'] for log in logs}
+                    current_edit_ids = set(edit_task_ids(logs))
+                    baseline_ids = set(r.snapshot.baseline_remote_task_ids)
+                    baseline_edit_ids = set(r.snapshot.baseline_edit_task_ids)
+                    if current_ids - current_edit_ids != baseline_ids - baseline_edit_ids:
                         raise PublishStop('existing_publication')
+                    # Reserve all observed IDs for acknowledgement validation,
+                    # even when a completed edit appears/disappears before render.
+                    if current_ids - baseline_ids:
+                        r = self._transition(r, snapshot={**r.snapshot.model_dump(),
+                            'baseline_remote_task_ids': tuple(sorted(baseline_ids | current_ids)),
+                            'baseline_edit_task_ids': tuple(sorted(baseline_edit_ids | current_edit_ids))})
                 async with asyncio.timeout(self.timeouts.render):
                     r = self._transition(r, stage='starting_render', progress=None)
                     r = await self._send(client, r, 'render', lambda: client.start_render(r.video_id), queue, connected, health)
