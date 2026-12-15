@@ -209,6 +209,51 @@ class FakeClient:
         await asyncio.Event().wait()
 
 
+@pytest.mark.parametrize('failure,expected', [
+    ('auth_expired', 'authentication_required'),
+    ('permission_denied', 'authentication_required'),
+    ('wrong_channel', 'connection_interrupted'),
+    ('silent', 'connection_interrupted'),
+    ('immediate_eof', 'connection_interrupted'),
+])
+def test_stream_failure_before_generation_keeps_worker_unsent(tmp_path, failure, expected):
+    from backend.infox.manager import RunManager
+    from backend.infox.sse import SSEEvent
+
+    async def scenario():
+        store, record = prepared(tmp_path)
+        fake = FakeClient(store, record)
+        closed = asyncio.Event()
+
+        async def events(video_id, **kwargs):
+            fake.connections += 1
+            try:
+                if failure in ('auth_expired', 'permission_denied'):
+                    raise InfoXError(failure)
+                if failure != 'silent':
+                    channel = 'infox:other' if failure == 'wrong_channel' else 'infox:video-1'
+                    yield SSEEvent(data=json.dumps(dict(type='connection', status='connected', channel=channel)))
+                if failure != 'immediate_eof':
+                    await asyncio.Event().wait()
+            finally:
+                closed.set()
+
+        fake.events = events
+        manager = RunManager(store, lambda: fake, connect_timeout=5 if expected == 'authentication_required' else .05,
+                             tracking_timeout=.1)
+        try:
+            await manager.start(record.id)
+            await asyncio.wait_for(manager.wait(record.id), 1)
+            final = store.get(record.id)
+            assert final.stage == 'needs_attention' and final.tracking.error_code == expected
+            assert final.project.state == 'accepted' and final.generation.state == 'not_sent'
+            assert not final.task_id and not final.generation.intent_at
+            assert fake.calls == ['project'] and closed.is_set()
+        finally:
+            await manager.close()
+    asyncio.run(scenario())
+
+
 def test_manager_one_shot_admission_early_event_reconnect_and_delayed_data(tmp_path):
     from backend.infox.manager import RunManager
     async def scenario():
@@ -264,6 +309,8 @@ def test_manager_never_claims_complete_on_failure_or_missing_event(tmp_path, fai
         await manager.start(record.id)
         await manager.wait(record.id)
         assert store.get(record.id).stage == expected
+        if missing:
+            assert store.get(record.id).tracking.error_code == 'completion_unconfirmed'
         await manager.close()
     asyncio.run(scenario())
 

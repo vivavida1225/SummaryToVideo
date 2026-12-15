@@ -8,6 +8,46 @@ from backend.infox.config import InfoXCredentials
 from backend.infox.sse import parse_events
 
 
+@pytest.mark.parametrize('manager', ['infox_manager', 'infox_publications'])
+def test_application_stream_authenticates_with_backend_token(tmp_path, monkeypatch, manager):
+    from backend.app import create_app
+    from backend.config import Settings
+
+    def handler(request):
+        assert request.url.path == '/api/stream'
+        assert request.headers.get('authorization') == 'Bearer test-token'
+        return httpx.Response(200, headers={'content-type': 'text/event-stream'},
+                              text='data: {"status":"connected"}\n\n')
+
+    monkeypatch.setenv('INFOX_ACCESS_TOKEN', 'test-token')
+    monkeypatch.setattr('backend.app.InfoXClient', lambda credentials, **kw:
+        InfoXClient(credentials, transport=httpx.MockTransport(handler), **kw))
+    app = create_app(Settings(tmp_path))
+
+    async def scenario():
+        async with getattr(app.state, manager).client_factory() as client:
+            assert [e.json() async for e in client.events('video-1')] == [{'status': 'connected'}]
+    asyncio.run(scenario())
+
+
+def test_bearer_stream_stops_after_one_failed_refresh_cycle():
+    paths = []
+
+    def handler(request):
+        paths.append(request.url.path)
+        if request.url.path.endswith('/refresh-token'):
+            return httpx.Response(200, json={'access_token': 'fresh', 'token_type': 'bearer'})
+        return httpx.Response(401)
+
+    async def scenario():
+        async with InfoXClient(InfoXCredentials(access_token='old'), stream_auth='bearer',
+                              transport=httpx.MockTransport(handler)) as client:
+            with pytest.raises(InfoXError, match='auth_expired'):
+                _ = [e async for e in client.events('video-1')]
+    asyncio.run(scenario())
+    assert paths == ['/api/stream', '/infomaxai/auth/refresh-token', '/api/stream']
+
+
 class Chunks(httpx.AsyncByteStream):
     async def __aiter__(self):
         raw = ('\ufeff: heartbeat\r\nid: first\r\nretry: 1200\r\nevent: update\r\n'

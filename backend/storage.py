@@ -5,7 +5,7 @@ from pathlib import Path
 
 from .config import MAX_INPUT_BYTES
 from .narration import decode_response
-from .validation import MAX_CHARS, count_characters
+from .validation import count_characters
 
 
 JOB_ID = re.compile(r'\d{8}_\d{6}_\d{6}_[0-9a-f]{8}')
@@ -116,8 +116,7 @@ class ResultStore:
             edit = json.loads(edit_path.read_text(encoding='utf-8'))
             text = edit['text']
             job.update(compressed=text, revision=edit['revision'], edited_at=edit['edited_at'],
-                       body_char_count=count_characters(text),
-                       excess_char_count=max(0, count_characters(text) - MAX_CHARS))
+                       body_char_count=count_characters(text), excess_char_count=0)
         if job['state'] != 'completed' and not job['compressed'] and not job['edited_at']:
             # Expose the latest saved draft from older runs without converting files.
             drafts = [path for path in folder.glob('invalid_response_*.txt')

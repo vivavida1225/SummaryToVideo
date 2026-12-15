@@ -26,7 +26,7 @@ Git 제외된 프로젝트 루트 `.env`에 `INFOX_USERNAME`(이메일), `INFOX_
 ```python
 from backend.infox import InfoXClient, InfoXCredentials, InfoXError
 
-async with InfoXClient(InfoXCredentials.load()) as client:
+async with InfoXClient(InfoXCredentials.load(), stream_auth='bearer') as client:
     await client.authenticate()
     state = await client.video_state(existing_video_id)
     await client.refresh()
@@ -43,8 +43,9 @@ async with InfoXClient(InfoXCredentials.load()) as client:
 
 - 고정 HTTPS origin만 사용하고 리디렉션을 따라가지 않는다. 기존 truststore로 회사 Windows 신뢰 루트를 사용한다.
 - 일반 API: Bearer 및 선택적 `X-Org-Device-Token`. 서버의 Set-Cookie는 같은 HTTP 세션에서 유지한다.
-- SSE 기본 `cookie`: 브라우저의 EventSource와 같이 세션 쿠키만 사용하며 Bearer·조직 헤더를 추가하지 않는다. 실제 서비스는 쿠키 없는 연결에서도 connection 본문을 반환했다. 이것만으로 영상 접근 권한이나 후속 작업 이벤트 수신 권한을 보증하지 않는다.
-- SSE `bearer`: `InfoXClient(..., stream_auth='bearer')` 또는 CLI `--stream-auth bearer`로 명시적으로 선택한다. 이 방식의 실제 서버 요구 조건은 확인되지 않았다.
+- 앱의 제작·게시 클라이언트와 진단 CLI는 SSE에 `bearer`를 사용한다. 백엔드 세션의 토큰을 헤더에 넣고 인증 정보는 브라우저에 전달하지 않는다. 2026-12-15 검증에서 쿠키가 없는 세션의 cookie 방식은 HTTP 401을 받았고 bearer 방식은 대상 영상의 연결 신호를 받았다.
+- 저수준 `InfoXClient`를 직접 생성할 때는 위 예시처럼 `stream_auth='bearer'`를 지정한다. 인자 생략 시의 기존 `cookie` 방식은 유지한다. CLI에서는 비교 진단 시에만 `--stream-auth cookie`로 선택할 수 있다.
+- 제작 요청 전 해당 영상 채널의 연결 신호가 필요하다. 인증 거절은 `authentication_required`, 연결 확인 실패는 `connection_interrupted`로 구분하고 제작 요청을 보내지 않는다. 제작 접수 후 완료 이벤트를 기한 내 확인하지 못한 경우는 `completion_unconfirmed`로 구분한다.
 - 401은 `auth_expired`, 403은 `permission_denied`다. 일반 조회의 401은 한 번만 갱신 후 재요청한다. 갱신도 거절되고 조직 장치 자격이 있으면 별도 device-refresh를 사용한다. 비밀번호 자동 재로그인은 하지 않는다.
 - `timeout`, `network_error`, `rate_limited`, `server_error`, `http_error`, `invalid_response`, `invalid_event_json`, `configuration_error`를 구분한다. `InfoXError`는 안전한 code와 HTTP 상태만 담고 원본 예외 체인·서버 본문을 표시하지 않는다.
 - 조회와 검색만 일시적 통신/429/5xx 오류에 최대 3회 시도한다. 401 후 인증 갱신에 따른 재요청 1회는 이 횟수와 별도다(조회 요청 총 최대 4회). 로그인·갱신은 암묵적으로 재시도하지 않는다. SSE는 무한 재연결하지 않는다. Bearer 모드 401에 한해서 한 번 갱신하여 다시 연결한다. 이후 재연결/Last-Event-ID 선택은 실행 관리자의 책임이다.

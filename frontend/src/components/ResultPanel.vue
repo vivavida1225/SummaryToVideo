@@ -12,7 +12,6 @@ const props = defineProps<{
   editable?: boolean
   saveError?: string
   bodyCharCount?: number
-  excessCharCount?: number
 }>()
 
 const charCount = computed(() => props.bodyCharCount ?? Array.from(props.value.replace(/[\r\n]/g, '')).length)
@@ -34,7 +33,7 @@ function endComposition(event: CompositionEvent) {
         <p class="eyebrow">{{ eyebrow }}</p>
         <h3>{{ title }}</h3>
       </div>
-      <span class="char-count" title="개행 제외">{{ charCount.toLocaleString('ko-KR') }}자<template v-if="excessCharCount"> · 상한 {{ (charCount - excessCharCount).toLocaleString('ko-KR') }}자보다 {{ excessCharCount.toLocaleString('ko-KR') }}자 초과</template></span>
+      <span class="char-count" title="개행 제외">{{ charCount.toLocaleString('ko-KR') }}자</span>
     </header>
     <label class="sr-only">{{ label }}</label>
     <textarea :aria-label="label" :value="value" :readonly="!editable || busy" spellcheck="false"

@@ -93,7 +93,7 @@ def main(argv: list[str] | None = None, *, root: Path = ROOT) -> int:
     parser.add_argument('--video-id', help='Existing video ID; defaults to backend INFOX_VIDEO_ID.')
     parser.add_argument('--sse-timeout', type=float, default=15, help='Seconds, >0 and <=60.')
     parser.add_argument('--date-from', help='Optional search start date, YYYY-MM-DD; omitted by default.')
-    parser.add_argument('--stream-auth', choices=('cookie', 'bearer'), default='cookie')
+    parser.add_argument('--stream-auth', choices=('cookie', 'bearer'), default='bearer')
     args = parser.parse_args(argv)
     values = dotenv_values(root / '.env', encoding='utf-8-sig', interpolate=False)
     video_id = args.video_id or os.environ.get('INFOX_VIDEO_ID', values.get('INFOX_VIDEO_ID') or '').strip()

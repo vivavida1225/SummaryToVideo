@@ -121,7 +121,7 @@ def test_edit_preserves_generation_diagnostics_and_updates_live_counts(tmp_path,
         edited = manager.update_compressed(created['id'], '가' * 551, revision=0)
         assert edited['state'] == 'needs_review'
         assert edited['validation_issues'] == ['original diagnostic']
-        assert edited['body_char_count'] == 551 and edited['excess_char_count'] == 1
+        assert edited['body_char_count'] == 551 and edited['excess_char_count'] == 0
         reduced = manager.update_compressed(created['id'], '가' * 500, revision=1)
         assert reduced['body_char_count'] == 500 and reduced['excess_char_count'] == 0
         assert reduced['revision'] == 2

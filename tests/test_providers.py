@@ -154,7 +154,7 @@ def test_api_selected_terra_routes_through_sdk_and_finishes_on_luna(tmp_path, ti
         assert 'test-secret' not in json.dumps(job, ensure_ascii=False)
 
 
-@pytest.mark.parametrize('case', ['repair', 'overlength', 'hanja', 'repair_fallback'])
+@pytest.mark.parametrize('case', ['repair', 'long', 'hanja', 'repair_fallback'])
 def test_gpt_sdk_validation_repair_and_archive_flow(tmp_path, tiny_html, compressed, monkeypatch, case):
     from tests.test_length_review import sized_draft
     from tests.test_openai import install, response
@@ -163,7 +163,7 @@ def test_gpt_sdk_validation_repair_and_archive_flow(tmp_path, tiny_html, compres
     (tmp_path / 'prompts').mkdir()
     (tmp_path / 'prompts/compress_to_1min.txt').write_text('full contract', encoding='utf-8')
     draft = {'repair': 'short draft', 'repair_fallback': 'short draft',
-             'overlength': sized_draft(compressed, 551), 'hanja': compressed + '漢'}[case]
+             'long': sized_draft(compressed, 551), 'hanja': compressed + '漢'}[case]
     raw = draft.replace('\n', '<SCENE_BREAK>')
     answers = iter([response(raw)] + ([None] if case == 'repair_fallback' else []) + [response(compressed)])
 
@@ -181,9 +181,16 @@ def test_gpt_sdk_validation_repair_and_archive_flow(tmp_path, tiny_html, compres
         result = manager.get(first['id'])
         folder = tmp_path / result['output_dir']
         assert (folder / 'raw_response_1.txt').read_text(encoding='utf-8') == raw
-        assert (folder / 'invalid_response_1.txt').read_text(encoding='utf-8') == raw
         restored = JobManager(Settings(tmp_path), clipboard=clipboard)
-        if case in ('overlength', 'hanja'):
+        assert requests[0].headers['Authorization'] == 'Bearer test-secret'
+        if case == 'long':
+            assert result['state'] == 'completed' and result['body_char_count'] == 551
+            assert restored.get(first['id'])['compressed'] == draft
+            assert len(requests) == 1 and not (folder / 'invalid_response_1.txt').exists()
+            assert clipboard.writes == []
+            return
+        assert (folder / 'invalid_response_1.txt').read_text(encoding='utf-8') == raw
+        if case == 'hanja':
             assert result['state'] == 'needs_review' and len(requests) == 1
             assert restored.get(first['id'])['compressed'] == draft
             second = restored.retry(first['id'], model=GPT[1])
@@ -193,10 +200,9 @@ def test_gpt_sdk_validation_repair_and_archive_flow(tmp_path, tiny_html, compres
             assert restored.get(first['id'])['state'] == 'needs_review'
         assert result['state'] == 'completed' and result['compressed'] == compressed
         assert clipboard.writes == []
-        assert requests[0].headers['Authorization'] == 'Bearer test-secret'
         initial, repair = [json.loads(request.content) for request in requests[:2]]
         assert repair['input'][0] == initial['input'][0]
-        assert repair['input'][1] == {'role': 'assistant', 'content': draft if case in ('overlength', 'hanja') else raw}
+        assert repair['input'][1] == {'role': 'assistant', 'content': draft if case == 'hanja' else raw}
         assert '[원문 표현 보존]' in repair['instructions']
         assert '[한자 사용 금지]' in repair['instructions']
         if case == 'repair_fallback':

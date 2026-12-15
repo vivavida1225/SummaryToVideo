@@ -109,6 +109,27 @@ describe('InfoX 통합 제작 시작', { timeout: 15000 }, () => {
   beforeEach(() => { sessionStorage.clear(); localStorage.clear(); sessionStorage.setItem('market-compressor.job-id', 'job-1') })
   afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks() })
 
+  it.each([
+    ['authentication_required', 'InfoX 인증 또는 접근 권한을 확인하세요.'],
+    ['connection_interrupted', 'InfoX 이벤트 연결을 확인하지 못했습니다.'],
+  ])('프로젝트 생성 후 제작 미전송과 원인을 구분한다 (%s)', async (error_code, reason) => {
+    const run = makeRun({ stage: 'needs_attention', tracking_active: false, video_id: 'video-1',
+      project: { state: 'accepted' }, generation: { state: 'not_sent' },
+      tracking: { completion_seen: false, task_status: 'waiting', progress: null, error_code } })
+    const { posts } = install(p => {
+      if (p === '/api/jobs/job-1') return json(makeJob())
+      if (p.endsWith('/infox-runs')) return json({ run })
+      if (p.endsWith('/editor-attempts')) return json({ attempt: null })
+      throw new Error(p)
+    })
+    const view = render(App)
+    try {
+      expect(await screen.findByText('프로젝트를 생성했지만 영상 제작 요청은 보내지 않았습니다. ' + reason)).toBeVisible()
+      expect((await screen.findAllByRole('button', { name: '생성된 프로젝트에서 제작 시작' }))[0]).toBeVisible()
+      expect(posts).toHaveLength(0)
+    } finally { view.unmount() }
+  })
+
   it('한 번의 클릭으로 최신 대본 저장·확정·대기 탭 연결·제작 요청을 순서대로 실행하고 중복 클릭을 막는다', async () => {
     const tab = fakeTab()
     const open = vi.spyOn(window, 'open').mockReturnValue(tab as never)

@@ -823,6 +823,21 @@ const infoxStepList = computed(() => infoxSteps({ run: infoxRun.value, pending: 
 const infoxStep = computed(() => Object.fromEntries(infoxStepList.value.map(step => [step.key, step])) as Record<InfoxStepKey, InfoxStep>)
 const infoxCurrent = computed(() => currentStep(infoxStepList.value))
 const infoxAssets = computed(() => assetSummary(infoxRun.value))
+const infoxGenerationUnsent = computed(() => {
+  const run = infoxRun.value
+  return run?.stage === 'needs_attention' && !run.requires_reconciliation && !!run.video_id &&
+    run.project?.state === 'accepted' && run.generation?.state === 'not_sent'
+})
+const infoxTrackingError = computed(() => {
+  const code = infoxRun.value?.tracking?.error_code
+  if (infoxGenerationUnsent.value) {
+    const message = '프로젝트를 생성했지만 영상 제작 요청은 보내지 않았습니다.'
+    if (code === 'authentication_required') return message + ' InfoX 인증 또는 접근 권한을 확인하세요.'
+    if (code === 'connection_interrupted') return message + ' InfoX 이벤트 연결을 확인하지 못했습니다.'
+    return message
+  }
+  return code ? infoxErrorLabels[code] ?? '기존 실행을 확인하세요.' : ''
+})
 const infoxProgress = computed(() => infoxCurrent.value.key === 'produce' ? productionProgress(infoxRun.value)
   : ['publish', 'complete'].includes(infoxCurrent.value.key) ? publicationProgress(publishing.record.value) : null)
 
@@ -838,7 +853,9 @@ const infoxManualActions = computed<InfoxAction[]>(() => {
   const unsaved = !run.asset_save || run.asset_save.state === 'not_started'
   const actions: InfoxAction[] = []
   if (['prepared', 'needs_attention', 'project_created'].includes(run.stage) && (!run.asset_audit || run.asset_audit.state === 'not_started')) {
-    actions.push({ key: 'start', label: run.stage === 'prepared' ? '확정본으로 제작 계속' : '기존 제작 상태 확인', disabled: locked, run: startInfox })
+    const label = run.stage === 'prepared' ? '확정본으로 제작 계속'
+      : infoxGenerationUnsent.value ? '생성된 프로젝트에서 제작 시작' : '기존 제작 상태 확인'
+    actions.push({ key: 'start', label, disabled: tracked, run: startInfox })
   }
   if (run.continuation === 'automatic' && run.stage === 'needs_attention' && run.asset_audit?.state !== 'not_started' && run.asset_save?.state === 'not_started') {
     actions.push({ key: 'continue', label: '기존 자동 실행 계속 확인', disabled: tracked, run: startInfox })
@@ -1160,7 +1177,6 @@ const infoxEditorStatusVisible = computed(() => !!editorAttempt.value || !!edito
             eyebrow="COMPRESSED"
             :value="compressedDraft"
             :body-char-count="manuallyEdited ? draftCharCount : job.body_char_count ?? undefined"
-            :excess-char-count="manuallyEdited ? Math.max(0, draftCharCount - 550) : job.excess_char_count"
             :editable="!loading && !isRunning"
             :save-error="compressedSaveError"
             label="압축 결과"
@@ -1258,7 +1274,7 @@ const infoxEditorStatusVisible = computed(() => !!editorAttempt.value || !!edito
 
               <InfoXStep :step="infoxStep.produce" :current="infoxCurrent.key === 'produce'" :summary="infoxSummaries.produce">
                 <template v-if="infoxRun">
-                  <p v-if="infoxRun.tracking?.error_code" class="inline-error">{{ infoxErrorLabels[infoxRun.tracking.error_code] ?? '기존 실행을 확인하세요.' }}</p>
+                  <p v-if="infoxTrackingError" class="inline-error">{{ infoxTrackingError }}</p>
                   <p v-if="infoxRun.requires_reconciliation" class="inline-error">접수 여부 확인이 필요합니다. 기존 실행은 다시 전송하지 않습니다.</p>
                   <p v-if="infoxRun.tracking?.progress != null && infoxActiveStages.has(infoxRun.stage) && !infoxRun.tracking.completion_seen">완료 판정은 작업 이벤트와 결과 검증을 기다립니다.</p>
                   <ul v-if="infoxAssets" class="infox-counts" aria-label="에셋 검사·교체 요약">

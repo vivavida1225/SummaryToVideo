@@ -13,8 +13,7 @@ from .transcribe_numbers import (NumberTranscriptionError, is_preserved_numeric_
                                  transcribe_numeric_tokens)
 
 
-MIN_CHARS = 490
-MAX_CHARS = 550
+MIN_CHARS = 450
 TARGET_CHARS = 500
 NUMBER = r'[+\-−]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?'
 NUMBER_TOKEN = re.compile(rf'(?<![\d.,+\-−])({NUMBER})(?!\d|[.,]\d)')
@@ -76,7 +75,6 @@ class ValidationError(ValueError):
                  requires_review: bool = False, text: str | None = None):
         self.issues = [issues] if isinstance(issues, str) else issues
         self.body_char_count = body_char_count
-        self.excess_char_count = max(0, body_char_count - MAX_CHARS) if body_char_count is not None else 0
         self.requires_review = requires_review
         self.text = text
         super().__init__('\n'.join(self.issues))
@@ -198,13 +196,16 @@ def _validate_indices(first_line: str, serialized: str) -> list[str]:
 
 
 _SPOKEN_NUMBER = re.compile(
-    r'(?:마이너스 |플러스 )?[영일이삼사오육칠팔구십백천만억조]+(?:\s*점\s*[영일이삼사오육칠팔구십백천억조]+)?'
+    r'(?:마이너스 |플러스 )?[영일이삼사오육칠팔구십백천만억조]+'
+    r'(?:\s*점\s*[영공일이삼사오육칠팔구](?:\s*[영공일이삼사오육칠팔구])*)?'
 )
+_SPOKEN_RATE = re.compile(rf'(?P<reading>{_SPOKEN_NUMBER.pattern})\s*(?:%|퍼센트)')
+_SHARED_RATE_VERB = re.compile(r'\s*(?:올랐|내렸|상승했|하락했)습니다\s*')
 _NON_INDEX_MEASURE = re.compile(
     r'^\s*(?:조원|억원|천원|만원|원|달러|계약|주식|주|명|개|회|건|곳|대|년|월|일|분기|분|초|배)'
 )
 _SPOKEN_NUMBER_SUFFIXES = (
-    '으로', '로', '은', '는', '이', '가', '을', '를', '의', '와', '과', '에', '에서', '까지', '보다',
+    '으로', '로', '은', '는', '이', '가', '을', '를', '의', '와', '과', '에', '에서', '까지', '보다', '입니다',
     '퍼센트', '포인트', '달러', '원', '년', '월', '일', '주', '분기', '분', '초', '명', '개', '회', '건',
     '배', '곳', '대', '선',
 )
@@ -212,8 +213,12 @@ _SPOKEN_NUMBER_SUFFIXES = (
 
 def _market_clauses(first_line: str):
     names = list(re.finditer('코스피|코스닥', first_line))
-    return [(match[0], first_line[match.end():names[index + 1].start() if index + 1 < len(names) else len(first_line)],
-             match.end()) for index, match in enumerate(names)]
+    clauses = []
+    for index, match in enumerate(names):
+        end = names[index + 1].start() if index + 1 < len(names) else len(first_line)
+        sentence_end = SENTENCE_END.search(first_line, match.end(), end)
+        clauses.append((match[0], first_line[match.end():sentence_end.start() if sentence_end else end], match.end()))
+    return clauses
 
 
 def _close_candidates(clause: str):
@@ -247,8 +252,14 @@ def _close_candidates(clause: str):
 
 def _matches_index_value(match: re.Match, close: str) -> bool:
     if match.re == _SPOKEN_NUMBER:
-        return match[0] == number_to_korean(close.replace(',', ''))
+        return _matches_spoken_value(match[0], close)
     return _number(match[0]) == _number(close)
+
+
+def _matches_spoken_value(reading: str, value: str) -> bool:
+    integer, point, fraction = reading.partition('점')
+    normalized = re.sub(r'\s+', '', integer + point + fraction.replace('공', '영'))
+    return normalized == number_to_korean(value.replace(',', '')).replace(' ', '')
 
 
 def _correct_transcribed_closes(response: str, serialized: str) -> str:
@@ -266,6 +277,8 @@ def _correct_transcribed_closes(response: str, serialized: str) -> str:
                 candidates = _close_candidates(clause)
                 if not candidates:
                     continue
+                if closes and all(re.match(r'\s*선', clause[match.end():]) for match in candidates):
+                    continue  # A separate reference to an index threshold is not a second close.
                 exact = [match for match in candidates if _matches_index_value(match, close)]
                 if len(candidates) != 1 or len(exact) != 1:
                     raise NumberTranscriptionError(f'1장면에서 {name} 최종 종가 위치를 특정할 수 없습니다.')
@@ -294,13 +307,38 @@ def _correct_transcribed_closes(response: str, serialized: str) -> str:
             raise NumberTranscriptionError(f'1장면에서 {name} 최종 종가 위치를 하나로 특정할 수 없습니다.')
         match, start = closes[0]
         raw = match[0]
-        if raw != number_to_korean(close.replace(',', '')):
+        if match.re == NUMBER_TOKEN or not _matches_spoken_value(raw, close):
             replacements.append((start + match.start(), start + match.end(), close))
 
     result = response
     for start, end, close in sorted(replacements, reverse=True):
         result = result[:start] + close + result[end:]
     return result
+
+
+def _rate_follows_close(clause: str, rate: re.Match) -> bool:
+    # Match only the parallel form "코스피는 [종가]로 [등락률], 코스닥은 [종가]로 [등락률] 올랐습니다".
+    candidates = _close_candidates(clause[:rate.start()])
+    if len(candidates) != 1:
+        return False
+    close = candidates[0]
+    return (re.fullmatch(r'(?:은|는|이|가)?\s*', clause[:close.start()]) is not None
+            and re.fullmatch(r'\s*(?:으로|로)\s*', clause[close.end():rate.start()]) is not None)
+
+
+def _shared_rate_predicate(clauses: list[tuple[str, str, int]], index: int, rate: re.Match) -> str:
+    if index + 1 == len(clauses):
+        return ''
+    market, clause, start = clauses[index]
+    next_market, next_clause, next_start = clauses[index + 1]
+    if (market == next_market or start + len(clause) != next_start - len(next_market)
+            or not re.fullmatch(r'\s*,\s*', clause[rate.end():]) or not _rate_follows_close(clause, rate)):
+        return ''
+    next_rates = list(_SPOKEN_RATE.finditer(next_clause))
+    if len(next_rates) != 1 or not _rate_follows_close(next_clause, next_rates[0]):
+        return ''
+    tail = next_clause[next_rates[0].end():]
+    return tail if _SHARED_RATE_VERB.fullmatch(tail) else ''
 
 
 def _validate_transcribed_indices(first_line: str, serialized: str) -> list[str]:
@@ -310,29 +348,26 @@ def _validate_transcribed_indices(first_line: str, serialized: str) -> list[str]
     for offset in (0, 3):
         name, close, change = expected[offset:offset + 3]
         delta, percent = re.fullmatch(rf'({NUMBER})\s*\(({NUMBER})%\)', change).groups()
-        clause_matches = [clause for market, clause, _ in clauses if market == name]
-        close_reading = number_to_korean(close.replace(',', ''))
-        if sum(clause.count(close_reading) for clause in clause_matches) != 1:
+        clause_matches = [(index, clause) for index, (market, clause, _) in enumerate(clauses) if market == name]
+        closes = [(clause, match) for _, clause in clause_matches for match in _close_candidates(clause)
+                  if match.re == _SPOKEN_NUMBER and _matches_spoken_value(match[0], close)
+                  and not re.match(r'\s*선', clause[match.end():])]
+        if len(closes) != 1:
             issues.append(f'1장면: {name} 최종 종가 독음이 입력값 {close}와 일치하지 않습니다.')
             continue
         # The narrated rate is unsigned; the direction is checked from its verb below.
-        rate_reading = number_to_korean(percent.lstrip('+-−'))
-        rate_reading_pattern = r'\s*'.join(
-            re.escape(char) for char in rate_reading if not char.isspace()
-        )
-        rate_pattern = rate_reading_pattern + r'\s*(?:%|퍼센트)'
-        rate_matches = [clause for clause in clause_matches
-                        if re.search(rate_pattern, clause)]
-        observed_rates = [match for clause in clause_matches
-                          for match in re.finditer(_SPOKEN_NUMBER.pattern + r'\s*(?:%|퍼센트)', clause)]
+        observed_rates = [(index, match) for index, clause in clause_matches for match in _SPOKEN_RATE.finditer(clause)]
+        rate_matches = [(index, match) for index, match in observed_rates
+                        if _matches_spoken_value(match['reading'].removeprefix('마이너스 ').removeprefix('플러스 '),
+                                                 percent.lstrip('+-−'))]
         rate_value = abs(_number(percent))
         delta_value = _number(delta)
         direction = 1 if delta_value > 0 else -1 if delta_value < 0 else 0
         if not rate_matches:
-            has_rate_marker = any('%' in clause or '퍼센트' in clause for clause in clause_matches)
-            close_tails = [clause[clause.find(close_reading) + len(close_reading):]
-                           for clause in clause_matches if close_reading in clause]
-            neutral_close = any('보합' in tail and not _directions(tail) for tail in close_tails)
+            has_rate_marker = any('%' in clause or '퍼센트' in clause for _, clause in clause_matches)
+            close_clause, close_match = closes[0]
+            tail = close_clause[close_match.end():]
+            neutral_close = '보합' in tail and not _directions(tail)
             if rate_value == 0 and not has_rate_marker and neutral_close:
                 continue
             issues.append(f'1장면: {name} 등락률 독음 {percent}%와 방향을 입력값에 맞춰야 합니다.')
@@ -340,13 +375,15 @@ def _validate_transcribed_indices(first_line: str, serialized: str) -> list[str]
         if len(rate_matches) != 1 or len(observed_rates) != 1:
             issues.append(f'1장면: {name} 등락률이 입력값에 맞게 한 번만 나와야 합니다.')
             continue
-        clause = rate_matches[0]
-        rate_match = re.search(rate_pattern, clause)
+        index, rate_match = rate_matches[0]
+        clause = clauses[index][1]
         tail = clause[rate_match.end():]
         predicate = re.split(r',(?!\d)|[.!?](?!\d)|지만|며', tail, maxsplit=1)[0]
+        if not predicate.strip():
+            predicate = _shared_rate_predicate(clauses, index, rate_match)
         directions = _directions(predicate)
         signed_direction = -1 if percent.startswith(('-', '−')) else 1 if percent.startswith('+') else None
-        spoken_sign = bool(re.search(r'(?:플러스|마이너스)\s*$', clause[:rate_match.start()]))
+        spoken_sign = rate_match['reading'].startswith(('마이너스 ', '플러스 '))
         if spoken_sign and rate_value != 0 and directions == {direction}:
             issues.append(f'1장면: {name} 등락 방향을 오른/내린 동사로 밝혔으므로 등락률의 플러스/마이너스 부호는 읽지 않아야 합니다.')
         if (signed_direction is not None and rate_value != 0 and signed_direction != direction
@@ -413,12 +450,8 @@ def validate_compressed(response: str, serialized: str, *, transcribe_numbers: b
                       else _validate_indices(lines[0], serialized))
     chars = count_characters(body)
     if chars < MIN_CHARS:
-        issues.append(f'전체 대본은 {MIN_CHARS}~{MAX_CHARS}자여야 합니다. 현재 {chars}자로 '
+        issues.append(f'전체 대본은 최소 {MIN_CHARS}자여야 합니다. 현재 {chars}자로 '
                               f'{MIN_CHARS - chars}자 부족합니다. 원문의 근거와 시장 영향을 보충하세요 '
-                              '(숫자·공백·문장부호 포함, 개행 제외).')
-    if chars > MAX_CHARS:
-        issues.append(f'전체 대본은 {MIN_CHARS}~{MAX_CHARS}자여야 합니다. 현재 {chars}자로 '
-                              f'{chars - MAX_CHARS}자 초과합니다. 중복과 세부 정보를 줄이세요 '
                               '(숫자·공백·문장부호 포함, 개행 제외).')
     if issues:
         raise ValidationError(issues, body_char_count=chars, text=body,

@@ -78,11 +78,17 @@ export interface InfoXPrepareInput {
   new_run: boolean
 }
 
+interface InfoXReceipt {
+  state: 'not_sent' | 'intent_recorded' | 'accepted' | 'unknown' | 'rejected'
+}
+
 export interface InfoXRun {
   id: string
   stage: string
   version: number
   requires_reconciliation: boolean
+  project?: InfoXReceipt
+  generation?: InfoXReceipt
   tracking_active?: boolean
   continuation?: 'manual' | 'automatic'
   review_mode?: 'automatic' | 'manual_review'

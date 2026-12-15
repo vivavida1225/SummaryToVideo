@@ -866,7 +866,7 @@ describe('App', () => {
     expect(fetchMock.mock.calls.filter(([request]) => requestPath(request).endsWith('/retry'))).toHaveLength(1)
   })
 
-  it('초과 대본을 복원하고 명시적 재생성에서만 요청한다', async () => {
+  it('이전 분량 진단은 복원하고 상한 표시 없이 명시적 재생성에서만 요청한다', async () => {
     sessionStorage.setItem('market-compressor.job-id', 'job-1')
     const review = makeJob({ state: 'needs_review', serialized: '보관된 원문', compressed: '가'.repeat(551),
       body_char_count: 551, excess_char_count: 1, validation_issues: ['1자 초과', '지수 불일치'] })
@@ -877,7 +877,9 @@ describe('App', () => {
       return jsonResponse({}, 404)
     })
     render(App)
-    expect(await screen.findByText('551자 · 상한 550자보다 1자 초과')).toBeInTheDocument()
+    expect(await screen.findByText('551자')).toBeInTheDocument()
+    expect(screen.getByText('1자 초과')).toBeInTheDocument()
+    expect(screen.queryByText(/상한 550자보다/)).not.toBeInTheDocument()
     expect(screen.getByRole('textbox', { name: '압축 결과' })).toHaveValue(review.compressed)
     expect(screen.getByText('지수 불일치')).toBeInTheDocument()
     await waitFor(() => expect(screen.getByRole('combobox', { name: '시작 모델' })).toBeEnabled())

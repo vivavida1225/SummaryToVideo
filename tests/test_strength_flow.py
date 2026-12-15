@@ -25,14 +25,14 @@ def strength_draft(compressed):
 
 
 def test_strength_review_is_combined_with_format_and_length_issues(serialized, strength_draft):
-    draft = strength_draft + '\n추가 장면입니다. ' + '원문의 근거를 확인해야 합니다. ' * 4
+    draft = '\n'.join(strength_draft.splitlines()[:3])
     with pytest.raises(ValidationError) as caught:
         validate_response(draft, serialized + '\n시장 리스크 오프 심화')
     assert caught.value.requires_review
     assert any('강도' in issue for issue in caught.value.issues)
     assert any('확산' in issue for issue in caught.value.issues)
     assert any('5줄' in issue for issue in caught.value.issues)
-    assert any('490~550자' in issue for issue in caught.value.issues)
+    assert any('최소 450자' in issue for issue in caught.value.issues)
     assert caught.value.text == draft
 
 
@@ -42,7 +42,8 @@ def test_real_response_keeps_numeric_review_and_strength_diagnostics():
     with pytest.raises(ValidationError) as caught:
         validate_response(raw, source, transcribe_numbers=True)
     assert caught.value.requires_review
-    assert any('코스닥' in issue for issue in caught.value.issues)
+    assert any('코스피 등락률' in issue for issue in caught.value.issues)
+    assert not any('코스닥' in issue for issue in caught.value.issues)  # The spoken 837.03 is valid.
     assert any('크게' in issue and '강도' in issue for issue in caught.value.issues)
     assert any('번졌습니다' in issue and '확산' in issue for issue in caught.value.issues)
     assert caught.value.text == decode_response(raw)[0]

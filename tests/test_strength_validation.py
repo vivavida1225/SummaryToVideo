@@ -11,6 +11,17 @@ def check(response, source):
     return find_strength_issues(response, source)
 
 
+@pytest.mark.parametrize(('draft', 'source', 'warns'), [
+    ('국내 투자심리가 급격히 위축됐습니다.', '국내 투자심리 급격 위축', False),
+    ('국내 투자심리가 급격히 위축됐습니다.', '글로벌 투자심리 급격 위축', True),
+    ('국내 투자심리가 급격히 위축됐습니다.', '국내 투자심리 위축', True),
+    ('국내 투자심리가 급격히 악화됐습니다.', '국내 투자심리 급격 위축', True),
+    ('국내 투자심리가 크게 위축됐습니다.', '국내 투자심리 급격 위축', True),
+])
+def test_bare_speed_in_source_requires_the_same_subject_and_change(draft, source, warns):
+    assert bool(check(draft, source)) is warns
+
+
 def test_real_october_13_response_reports_emphasis_and_spread_in_scene_two():
     source = (FIXTURES / '1013_strength_serialized.txt').read_text(encoding='utf-8')
     raw = (FIXTURES / '1013_strength_raw.txt').read_text(encoding='utf-8')

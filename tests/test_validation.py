@@ -159,8 +159,8 @@ def test_invalid_narration_contract_rejected(compressed, serialized, kind):
         validate_compressed('\n'.join(lines), serialized)
 
 
-@pytest.mark.parametrize('size,allowed', [(489, False), (490, True), (500, True), (550, True), (551, False), (650, False)])
-def test_length_contract_counts_all_text_and_rejects_both_bounds(compressed, serialized, size, allowed):
+@pytest.mark.parametrize('size,allowed', [(449, False), (450, True), (489, True), (550, True), (551, True), (650, True)])
+def test_length_contract_counts_all_text_and_applies_only_the_minimum(compressed, serialized, size, allowed):
     lines = compressed.splitlines()
     lines[1:4] = ['정보가 부족합니다.'] * 3
     base = sum(map(len, lines))
@@ -170,7 +170,7 @@ def test_length_contract_counts_all_text_and_rejects_both_bounds(compressed, ser
         assert result.body_char_count == size
         assert not result.warnings
     else:
-        with pytest.raises(ValidationError, match='490|550'):
+        with pytest.raises(ValidationError, match='최소 450자'):
             validate_compressed('\n'.join(lines), serialized)
 
 
@@ -194,7 +194,7 @@ def test_upward_synonyms_preserve_direction(compressed, serialized, word):
 def test_short_sparse_source_is_not_silently_accepted(compressed, serialized):
     lines = compressed.splitlines()
     lines[1:4] = ['자료에서 확인되지 않습니다.'] * 3
-    with pytest.raises(ValidationError, match='490'):
+    with pytest.raises(ValidationError, match='450'):
         validate_compressed('\n'.join(lines), serialized)
 
 
@@ -332,3 +332,41 @@ def test_transcription_mode_accepts_spoken_zero_rate_with_neutral_direction(comp
     explicit_zero = compressed.replace('7051.61로 보합 마감', '7051.61로 0.00% 보합 마감')
     result = validate_compressed(explicit_zero, serialized, transcribe_numbers=True)
     assert f"{number_to_korean('0.00')}%" in result.text
+
+
+def test_spoken_close_and_rate_accept_fractional_gong_and_later_threshold(compressed, serialized):
+    source = serialized.replace('7,051.61\n-0.03 (0.00%)', '5,241.50\n-276.72 (-5.01%)')
+    first = ('코스피는 오 점 공일 퍼센트 내린 오천이백사십일 점 오공, '
+             '코스닥은 영 점 육칠 퍼센트 오른 팔백삼십오 점 구칠입니다. 코스피는 오천선을 회복했습니다.')
+    draft = '\n'.join([first, *compressed.splitlines()[1:]])
+
+    result = validate_compressed(draft, source, transcribe_numbers=True)
+
+    assert result.text.splitlines()[0] == first
+
+
+@pytest.mark.parametrize(('kospi_delta', 'separator', 'verb', 'valid'), [
+    ('+64.28 (1.22%)', ', ', '올랐습니다', True),
+    ('-64.28 (-1.22%)', ', ', '올랐습니다', False),
+    ('+64.28 (1.22%)', ', ', '내렸습니다', False),
+    ('+64.28 (1.22%)', '. ', '올랐습니다', False),
+])
+def test_shared_predicate_must_apply_to_both_indices_and_match_both_source_directions(
+        compressed, serialized, kospi_delta, separator, verb, valid):
+    source = serialized.replace('7,051.61\n-0.03 (0.00%)', f'5,348.86\n{kospi_delta}')
+    first = ('코스피는 오천삼백사십팔 점 팔육으로 일 점 이이 퍼센트' + separator
+             + f'코스닥은 팔백삼십오 점 구칠로 영 점 육칠 퍼센트 {verb}.')
+    draft = '\n'.join([first, *compressed.splitlines()[1:]])
+    if valid:
+        assert validate_compressed(draft, source, transcribe_numbers=True).text.splitlines()[0] == first
+    else:
+        with pytest.raises(ValidationError, match='등락 방향'):
+            validate_compressed(draft, source, transcribe_numbers=True)
+
+
+def test_extra_number_before_the_exact_spoken_close_still_requires_review(compressed, serialized):
+    draft = compressed.replace('7051.61로 보합 마감했고',
+                               '육천이 아니라 칠천오십일 점 육일로 보합했고')
+    with pytest.raises(ValidationError, match='최종 종가 위치') as caught:
+        validate_compressed(draft, serialized, transcribe_numbers=True)
+    assert caught.value.requires_review

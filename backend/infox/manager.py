@@ -293,15 +293,34 @@ class RunManager:
                         connected.set()
                     queue.put_nowait(('event', body))
             except InfoXError as error:
-                if error.code in ('auth_expired', 'permission_denied'):
+                if error.code in ('auth_expired', 'permission_denied', 'configuration_error'):
+                    connected.clear()
                     await queue.put(('auth', None))
-                    return
+                    return 'authentication_required'
             except asyncio.QueueFull:
                 # Bounded memory: no silent loss followed by a success claim.
+                connected.clear()
                 await queue.put(('overflow', None))
-                return
-            queue.put_nowait(('disconnect', None))
+                return 'connection_interrupted'
+            connected.clear()
+            await queue.put(('disconnect', None))
             await asyncio.sleep(self.retry_delay)
+
+    async def _connection_error(self, connected: asyncio.Event, pump: asyncio.Task) -> str | None:
+        # A rejected subscription terminates the pump without setting connected.
+        # Leave the event queue intact for task matching after the worker responds.
+        waiting = asyncio.create_task(connected.wait())
+        try:
+            done, _ = await asyncio.wait((waiting, pump), timeout=self.connect_timeout,
+                                         return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            waiting.cancel()
+            await asyncio.gather(waiting, return_exceptions=True)
+        if pump.done():
+            return pump.result() or 'connection_interrupted'
+        if waiting not in done or not connected.is_set():
+            return 'connection_interrupted'
+        return None
 
     async def _check(self, client, r):
         for attempt in range(self.check_attempts):
@@ -387,7 +406,10 @@ class RunManager:
                 connected = asyncio.Event()
                 pump = asyncio.create_task(self._pump(client, r.video_id, queue, connected))
                 if r.generation.state == 'not_sent':
-                    await asyncio.wait_for(connected.wait(), self.connect_timeout)
+                    error_code = await self._connection_error(connected, pump)
+                    if error_code:
+                        self._update(r, 'needs_attention', error_code=error_code)
+                        return
                     if r.stage != 'project_created':
                         r = self._update(r, 'project_created', error_code=None)
                     r = await self._send(client, r, 'generation')
@@ -409,7 +431,7 @@ class RunManager:
                 elif isinstance(error, InfoXError) and error.code in ('auth_expired', 'permission_denied', 'configuration_error'):
                     code = 'authentication_required'
                 elif isinstance(error, TimeoutError):
-                    code = 'completion_unconfirmed'
+                    code = 'completion_unconfirmed' if r.generation.state == 'accepted' else 'connection_interrupted'
                 else:
                     code = 'internal_error'
                 self._update(r, 'needs_attention', error_code=code)

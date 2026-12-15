@@ -58,12 +58,11 @@ def test_hanja_review_survives_decoding_and_numeric_mode(
 
 
 def test_hanja_combines_with_separator_format_and_length_issues(compressed, serialized):
-    raw = '<SCENE_BREAK>'.join(compressed.replace('중동 긴장', '中동 긴장').splitlines()[:4])
-    raw += '가' * 150
+    raw = '<SCENE_BREAK>'.join(compressed.replace('중동 긴장', '中동 긴장').splitlines()[:3])
     with pytest.raises(ValidationError) as caught:
         validate_response(raw, serialized)
     assert caught.value.requires_review
-    for fragment in ('한자', '구분자는 정확히 4개', '정확히 5줄', '490~550자'):
+    for fragment in ('한자', '구분자는 정확히 4개', '정확히 5줄', '최소 450자'):
         assert any(fragment in issue for issue in caught.value.issues)
 
 

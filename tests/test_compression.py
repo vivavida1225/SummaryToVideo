@@ -179,7 +179,8 @@ def test_short_response_triggers_repair_with_original_draft_and_counts(tmp_path,
     assert len(transport.calls) == 2
     assert transport.calls[1]['previous_response'] == short
     assert str(sum(map(len, lines))) in transport.calls[1]['feedback']
-    assert '490~550' in transport.calls[1]['feedback']
+    assert '최소 450자' in transport.calls[1]['feedback']
+    assert '최소 450자' in transport.calls[0]['prompt']
     assert transport.calls[1]['source'] == serialized
 
 

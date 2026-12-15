@@ -38,6 +38,8 @@ _MORE = re.compile(
     r'번지|번졌|번집|번진|번짐|번져|퍼지|퍼졌|퍼집|퍼진|퍼짐|퍼져'
 )
 _LESS = re.compile(r'완화|약화|약해|감소|축소|줄어|줄었|작아|개선|호전|진정')
+_CHANGE = re.compile(rf'\s+(?P<change>{_MORE.pattern}|{_LESS.pattern})')
+_BARE_SPEED = re.compile(rf'(?<![가-힣])급격(?={_CHANGE.pattern}(?![가-힣]))')
 _DESCRIPTOR = re.compile(r'^\s*(?:심리|경향|성향|기조)?\s*(?:이|가|은|는|도|을|를)?\s*')
 _OTHER_SUBJECT = re.compile(r'[가-힣A-Za-z0-9·/-]+(?:이|가|은|는|을|를)(?:\s|$)')
 _POST_QUALIFIER = re.compile(
@@ -70,6 +72,7 @@ class _Fact:
     text: str
     subject: _Subject
     expressions: frozenset[str]
+    bare_speed_changes: frozenset[str]
 
 
 def _clauses(text: str):
@@ -179,7 +182,10 @@ def _source_facts(serialized: str) -> list[_Fact]:
             for subject in _subjects(clause):
                 kinds = frozenset(expression.lastgroup for expression in expressions
                                   if _attached(clause, subject, expression))
-                fact = _Fact(clause, subject, kinds)
+                bare_speed_changes = frozenset(expression['change']
+                                               for expression in _BARE_SPEED.finditer(clause)
+                                               if _attached(clause, subject, expression))
+                fact = _Fact(clause, subject, kinds, bare_speed_changes)
                 # Repeated identical evidence does not create an ambiguity.
                 if fact not in facts:
                     facts.append(fact)
@@ -197,9 +203,11 @@ def find_strength_issues(response: str, serialized: str) -> list[str]:
                 owners = [subject for subject in subjects if _attached(clause, subject, expression)]
                 for subject in owners:
                     matching = [fact for fact in facts if fact.subject.key == subject.key]
+                    change = _CHANGE.match(clause, expression.end()) if expression.lastgroup == 'speed' else None
                     supported = (len(owners) == 1 and len(matching) == 1
                                  and len(subject.changes) == 1
-                                 and expression.lastgroup in matching[0].expressions)
+                                 and (expression.lastgroup in matching[0].expressions
+                                      or change is not None and change['change'] in matching[0].bare_speed_changes))
                     if supported:
                         continue
                     label = '확산' if expression.lastgroup == 'spread' else '강도'

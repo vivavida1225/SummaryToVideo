@@ -31,7 +31,7 @@ def manager_for(tmp_path, answers):
 
 @pytest.mark.parametrize('size', [551, 650])
 @pytest.mark.parametrize('mixed', [False, True])
-def test_overlength_stops_and_survives_restore(tmp_path, tiny_html, compressed, size, mixed):
+def test_long_draft_passes_or_repairs_only_the_index_error(tmp_path, tiny_html, compressed, size, mixed):
     draft = sized_draft(compressed, size)
     if mixed:
         draft = draft.replace('835.97', '835.98')
@@ -42,27 +42,30 @@ def test_overlength_stops_and_survives_restore(tmp_path, tiny_html, compressed, 
         job = manager.start(html=tiny_html)
         await manager.wait(job['id'])
         result = manager.get(job['id'])
-        assert result['state'] == 'needs_review'
-        assert len(transport.calls) == 1 and clipboard.writes == []
-        assert result['compressed'] == draft
-        assert result['body_char_count'] == size and result['excess_char_count'] == size - 550
-        assert result['validation_issues']
+        accepted = compressed if mixed else draft
+        assert result['state'] == 'completed'
+        assert result['compressed'] == accepted
+        assert result['body_char_count'] == len(accepted.replace('\n', '')) and result['excess_char_count'] == 0
+        assert result['validation_issues'] == []
+        assert len(transport.calls) == (2 if mixed else 1)
         if mixed:
-            assert any('지수' in issue for issue in result['validation_issues'])
+            assert '지수' in transport.calls[1]['feedback']
+            assert '줄여야 합니다' not in transport.calls[1]['feedback']
         assert manager.active_id is None
         restored = JobManager(manager.settings, clipboard=clipboard)
-        assert restored.get(job['id'])['state'] == 'needs_review'
-        assert restored.artifact(job['id'], 'compressed.txt') == draft
+        assert restored.get(job['id'])['state'] == 'completed'
+        assert restored.artifact(job['id'], 'compressed.txt') == accepted
         await restored.copy_result(job['id'], 'compressed')
-        assert clipboard.writes == [draft]
+        assert clipboard.writes == [accepted]
         assert (tmp_path / result['output_dir'] / 'raw_response_1.txt').read_text(encoding='utf-8') == raw
     asyncio.run(scenario())
 
 
 @pytest.mark.parametrize('outcome', ['valid', 'long', 'invalid'])
 def test_explicit_regeneration_uses_draft_once(tmp_path, tiny_html, compressed, outcome):
-    draft = sized_draft(compressed, 551)
-    answer = {'valid': compressed, 'long': draft, 'invalid': 'short invalid draft'}[outcome]
+    long = sized_draft(compressed, 551)
+    draft = long.replace('가가', '中가', 1)
+    answer = {'valid': compressed, 'long': long, 'invalid': 'short invalid draft'}[outcome]
 
     async def scenario():
         manager, transport, clipboard = manager_for(tmp_path, [draft, ProviderError('503', retryable=True), answer])
@@ -72,10 +75,10 @@ def test_explicit_regeneration_uses_draft_once(tmp_path, tiny_html, compressed, 
         second = manager.retry(first['id'], model='gemini-3.7-flash')
         await manager.wait(second['id'])
         result = manager.get(second['id'])
-        assert result['state'] == {'valid': 'completed', 'long': 'needs_review', 'invalid': 'failed'}[outcome]
+        assert result['state'] == ('failed' if outcome == 'invalid' else 'completed')
         assert len(transport.calls) == 3
         assert transport.calls[1]['previous_response'] == draft
-        assert '1자' in transport.calls[1]['feedback']
+        assert '한자' in transport.calls[1]['feedback']
         assert transport.calls[2]['feedback'] == transport.calls[1]['feedback']
         assert transport.calls[2]['model'] == 'gemini-3.6-flash'
         assert transport.calls[1]['source'] == transport.calls[0]['source']
@@ -89,13 +92,13 @@ def test_count_matches_display_including_outer_spaces_and_unicode(compressed, se
     draft = ' ' + sized_draft(compressed, 550) + '😀\r\n'
     with pytest.raises(ValidationError) as caught:
         validate_response(draft, serialized)
-    assert caught.value.excess_char_count == 2
+    assert not any('초과' in issue for issue in caught.value.issues)
     assert caught.value.body_char_count == 552
 
 
-def test_exact_upper_bound_finishes_without_repair(tmp_path, tiny_html, compressed):
+def test_exact_lower_bound_finishes_without_repair(tmp_path, tiny_html, compressed):
     async def scenario():
-        manager, transport, _ = manager_for(tmp_path, [sized_draft(compressed, 550)])
+        manager, transport, _ = manager_for(tmp_path, [sized_draft(compressed, 450)])
         job = manager.start(html=tiny_html)
         await manager.wait(job['id'])
         assert manager.get(job['id'])['state'] == 'completed'
@@ -103,7 +106,7 @@ def test_exact_upper_bound_finishes_without_repair(tmp_path, tiny_html, compress
     asyncio.run(scenario())
 
 
-def test_review_retry_api_restores_context_after_restart(tmp_path, tiny_html, compressed, monkeypatch):
+def test_legacy_length_review_retries_under_the_current_policy(tmp_path, tiny_html, compressed, monkeypatch):
     from tests.test_api import client, auth
     from backend.gemini import GeminiTransport
     draft = sized_draft(compressed, 551)
@@ -120,11 +123,17 @@ def test_review_retry_api_restores_context_after_restart(tmp_path, tiny_html, co
     with client(tmp_path) as c:
         first = c.post('/api/jobs', headers=auth(c), json={'html': tiny_html, 'model': 'gemini-3.8-flash'}).json()
         c.portal.call(c.app.state.manager.wait, first['id'])
-        assert c.get(f"/api/jobs/{first['id']}", headers=auth(c)).json()['state'] == 'needs_review'
+        manager = c.app.state.manager
+        saved = manager.get(first['id'])
+        assert saved['state'] == 'completed'
+        legacy_issue = '전체 대본은 490~550자여야 합니다. 현재 551자로 1자 초과합니다.'
+        manager.store.metadata({**saved, 'state': 'needs_review', 'validation_issues': [legacy_issue],
+                                'excess_char_count': 1})
     with client(tmp_path) as c:
         headers = auth(c)
         restored = c.get(f"/api/jobs/{first['id']}", headers=headers).json()
         assert restored['state'] == 'needs_review' and restored['excess_char_count'] == 1
+        assert restored['validation_issues'] == [legacy_issue]
         assert c.get(f"/api/jobs/{first['id']}/artifacts/compressed.txt", headers=headers).text == draft
         assert len(calls) == 1
         response = c.post(f"/api/jobs/{first['id']}/retry", headers=headers, json={'model': 'gemini-3.7-flash'})
@@ -133,10 +142,11 @@ def test_review_retry_api_restores_context_after_restart(tmp_path, tiny_html, co
         c.portal.call(c.app.state.manager.wait, second['id'])
         assert c.get(f"/api/jobs/{second['id']}", headers=headers).json()['state'] == 'completed'
         assert calls[1]['previous_response'] == draft and calls[1]['model'] == 'gemini-3.8-flash'
+        assert '550' not in calls[1]['feedback'] and '최소 450자' in calls[1]['feedback']
 
 
 def test_explicit_regeneration_preserves_context_across_key_failure(tmp_path, tiny_html, compressed):
-    draft = sized_draft(compressed, 551)
+    draft = sized_draft(compressed, 551).replace('가가', '中가', 1)
 
     async def scenario():
         manager, transport, _ = manager_for(tmp_path, [draft, ProviderError('auth', action='next_key'), compressed])

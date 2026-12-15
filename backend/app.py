@@ -96,10 +96,11 @@ def create_app(settings: Settings | None = None, *, clipboard=None, compressor_f
     settings = settings or Settings()
     manager = JobManager(settings, clipboard=clipboard, compressor_factory=compressor_factory)
     infox_runs = RunService(manager, RunStore(settings.root))
-    infox_manager = RunManager(infox_runs.store, lambda: InfoXClient(InfoXCredentials.load(settings.root)))
+    infox_manager = RunManager(infox_runs.store,
+        lambda: InfoXClient(InfoXCredentials.load(settings.root), stream_auth='bearer'))
     publish_timeouts = PublishTimeouts()
     infox_publications = PublicationManager(PublicationStore(infox_runs.store),
-        lambda: InfoXClient(InfoXCredentials.load(settings.root), timeout=publish_timeouts.read,
+        lambda: InfoXClient(InfoXCredentials.load(settings.root), stream_auth='bearer', timeout=publish_timeouts.read,
                            connect_timeout=publish_timeouts.connect), manager.clipboard, timeouts=publish_timeouts)
     infox_downloads = DownloadManager(DownloadStore(infox_publications.store), manager,
                                     lambda: infox_publications.client_factory())

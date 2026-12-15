@@ -11,7 +11,7 @@ from .models import model_candidates, model_provider
 from .narration import decode_response
 from .serializer import serialize_html
 from .storage import ResultStore, read_source
-from .validation import MAX_CHARS, count_characters
+from .validation import count_characters
 
 
 def now() -> str:
@@ -80,7 +80,7 @@ class JobManager:
     def retry(self, job_id: str, *, model=None) -> dict:
         original = self.get(job_id)
         if original['state'] not in ('failed', 'needs_review') or not original['serialized']:
-            raise ValueError('직렬화 결과가 보관된 실패 또는 분량 확인 작업만 다시 시도할 수 있습니다.')
+            raise ValueError('직렬화 결과가 보관된 실패 또는 검토 필요 작업만 다시 시도할 수 있습니다.')
         requested = model if model is not None else original.get('requested_model', original.get('model', self.settings.model))
         context = None
         if original['state'] == 'needs_review':
@@ -112,7 +112,7 @@ class JobManager:
         updated = copy.deepcopy(original)
         chars = count_characters(text)
         updated.update(compressed=text, revision=revision + 1, edited_at=now(),
-                       body_char_count=chars, excess_char_count=max(0, chars - MAX_CHARS))
+                       body_char_count=chars, excess_char_count=0)
         # No await between revision check and persistence: competing requests cannot interleave.
         # Keep generation diagnostics as history; manual edits never invoke the model.
         self.store.save_edit(job_id, text, revision=updated['revision'], edited_at=updated['edited_at'])
@@ -162,8 +162,8 @@ class JobManager:
         except CompressionError as exc:
             job.update(state='failed', error=self.settings.redact(str(exc)), retry_at=None)
             if isinstance(exc, ResponseValidationError):
-                job.update(validation_issues=exc.validation_issues, excess_char_count=exc.excess_char_count)
-                if exc.requires_review or exc.excess_char_count > 0:
+                job.update(validation_issues=exc.validation_issues)
+                if exc.requires_review:
                     job.update(state='needs_review', error=None)
                     job['events'].append({'at': now(), 'message': '검토 필요: 안전하게 자동 수정할 수 없는 부분이 있어 대본과 표시된 사유를 확인하세요.'})
             if exc.response:

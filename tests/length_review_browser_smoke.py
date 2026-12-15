@@ -39,12 +39,14 @@ def main():
             data = {'files': []}
         elif path == 'jobs/review':
             data = job
+        elif path in ('jobs/review/infox-runs', 'jobs/child/infox-runs'):
+            data = {'run': None}
         elif path == 'jobs/review/retry':
             data = {**job, 'id': 'child', 'parent_id': 'review', 'state': 'queued', 'compressed': None,
                     'excess_char_count': 0, 'validation_issues': []}
         elif path == 'jobs/child':
-            data = {**job, 'id': 'child', 'parent_id': 'review', 'state': 'completed', 'compressed': '나' * 500,
-                    'body_char_count': 500, 'excess_char_count': 0, 'validation_issues': []}
+            data = {**job, 'id': 'child', 'parent_id': 'review', 'state': 'completed', 'compressed': '나' * 650,
+                    'body_char_count': 650, 'excess_char_count': 0, 'validation_issues': []}
         else:
             raise AssertionError(path)
         route.fulfill(json=data, status=202 if path.endswith('/retry') else 200)
@@ -58,7 +60,8 @@ def main():
             page.add_init_script("sessionStorage.setItem('market-compressor.job-id', 'review')")
             page.route('**/api/**', api_route)
             page.goto(f'http://127.0.0.1:{server.server_port}', wait_until='networkidle')
-            expect(page.get_by_text('551자 · 상한 550자보다 1자 초과')).to_be_visible()
+            expect(page.get_by_text('551자', exact=True)).to_be_visible()
+            expect(page.get_by_text('상한보다 1자 초과합니다.')).to_be_visible()
             expect(page.get_by_role('textbox', name='압축 결과')).to_have_value('가' * 551)
             expect(page.get_by_role('heading', name='검토 필요', exact=True)).to_be_visible()
             page.wait_for_timeout(1200)
@@ -77,7 +80,8 @@ def main():
                     page.screenshot(path=str(root / f'.runtime/length-review-{width}.png'), full_page=True)
             page.get_by_role('button', name='대본 재생성').click()
             expect(page.get_by_role('heading', name='영상 원고가 완성되었습니다')).to_be_visible()
-            expect(page.get_by_role('textbox', name='압축 결과')).to_have_value('나' * 500)
+            expect(page.get_by_role('textbox', name='압축 결과')).to_have_value('나' * 650)
+            expect(page.get_by_text('650자', exact=True)).to_be_visible()
             assert requests.count('jobs/review/retry') == 1
             assert not errors, errors
             browser.close()
