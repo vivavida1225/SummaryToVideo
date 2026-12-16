@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { EditorNavigation, editorEligible, editorUrl } from './infoxEditor'
 import type { InfoXRun } from './types'
 
@@ -7,7 +7,7 @@ const run = { id: 'a'.repeat(32), video_id: 'video-1', stage: 'ready_for_editor'
 function setup(blocked = false) {
   let version = 0
   const tab = { closed: false, opener: {}, document: { title: '', body: { textContent: '' } },
-    location: { href: 'about:blank', replace: vi.fn() }, close: vi.fn() }
+    location: { href: 'about:blank', replace: vi.fn() }, close: vi.fn(), focus: vi.fn() }
   const port = { claimEditor: vi.fn(async (id, body) => ({ claimed: true, attempt: {
     id: body.attempt_id, run_id: id, mode: body.mode, version: 0, state: blocked ? 'blocked' : 'waiting', editor_status: 'unconfirmed',
   } })), updateEditor: vi.fn(async (id, attempt, body) => ({ id: attempt, run_id: id,
@@ -17,6 +17,8 @@ function setup(blocked = false) {
   return { nav: new EditorNavigation(port as never, open as never), tab, port, open }
 }
 describe('verified editor navigation', () => {
+  beforeEach(() => { vi.spyOn(window, 'focus').mockImplementation(() => {}) })
+
   it('requires all gates and constructs only a fixed origin URL', () => {
     expect(editorEligible(run)).toBe(true)
     for (const patch of [{ stage: 'verifying_assets' }, { requires_reconciliation: true }, { asset_save: { state: 'verifying' } }]) {
@@ -27,16 +29,23 @@ describe('verified editor navigation', () => {
   })
   it('opens synchronously, waits for verification and navigates once despite repeated polls', async () => {
     const { nav, tab, port, open } = setup()
+    const onAutomaticNavigation = vi.fn(async () => {
+      expect(nav.attempt.value?.state).toBe('navigation_requested')
+    })
     const claim = nav.begin(run.id, 'automatic')
     expect(open).toHaveBeenCalledTimes(1)
+    expect(window.focus).toHaveBeenCalledTimes(1)
     await claim
     expect(tab.location.href).toBe('https://infox2.infomaxai.com/studio/home')
     await nav.advance({ ...run, can_open_editor: false, can_auto_open_editor: false })
     expect(tab.location.replace).not.toHaveBeenCalled()
+    expect(tab.focus).not.toHaveBeenCalled()
     const verified = { ...run, can_open_editor: false, can_auto_open_editor: true }
-    await Promise.all([nav.advance(verified), nav.advance(verified)])
-    await nav.advance(run)
+    await Promise.all([nav.advance(verified, onAutomaticNavigation), nav.advance(verified, onAutomaticNavigation)])
+    await nav.advance(run, onAutomaticNavigation)
     expect(tab.location.replace).toHaveBeenCalledExactlyOnceWith(editorUrl(run))
+    expect(tab.focus).toHaveBeenCalledTimes(1)
+    expect(onAutomaticNavigation).toHaveBeenCalledTimes(1)
     expect(port.updateEditor.mock.calls.map(call => call[2].state)).toEqual(['navigate_intent', 'navigation_requested'])
     expect(nav.attempt.value?.editor_status).toBe('unconfirmed')
   })
@@ -82,9 +91,12 @@ describe('verified editor navigation', () => {
   })
   it('reports assignment failure separately from server readiness', async () => {
     const { nav, tab } = setup()
+    const onAutomaticNavigation = vi.fn()
     tab.location.replace.mockImplementation(() => { throw new Error('navigation failed') })
-    await nav.begin(run.id, 'automatic'); await nav.advance(run)
+    await nav.begin(run.id, 'automatic'); await nav.advance(run, onAutomaticNavigation)
     expect(nav.attempt.value?.state).toBe('failed'); expect(run.stage).toBe('ready_for_editor')
+    expect(tab.focus).not.toHaveBeenCalled()
+    expect(onAutomaticNavigation).not.toHaveBeenCalled()
   })
   it('does not navigate an unrelated run', async () => {
     const { nav, tab } = setup()
@@ -137,8 +149,8 @@ describe('verified editor navigation', () => {
   })
   it('uses the tab reserved in the click for a later claim and opens no second tab', async () => {
     const { nav, tab, port, open } = setup()
-    expect(nav.reserve()).toBe(true)
-    expect(nav.reserve()).toBe(false)
+    expect(nav.reserve('automatic')).toBe(true)
+    expect(nav.reserve('automatic')).toBe(false)
     expect(open).toHaveBeenCalledTimes(1)
     expect(tab.document.body.textContent).toContain('InfoX 서버 검증 대기 중입니다.')
     await nav.begin(run.id, 'automatic')
@@ -149,11 +161,11 @@ describe('verified editor navigation', () => {
   })
   it('closes only an unattached reserved tab and reports a blocked reservation', async () => {
     const reserved = setup()
-    reserved.nav.reserve(); reserved.nav.release()
+    reserved.nav.reserve('automatic'); reserved.nav.release()
     expect(reserved.tab.close).toHaveBeenCalledTimes(1)
     expect(reserved.port.claimEditor).not.toHaveBeenCalled()
     const blocked = setup(true)
-    blocked.nav.reserve()
+    blocked.nav.reserve('automatic')
     await blocked.nav.begin(run.id, 'automatic')
     expect(blocked.open).toHaveBeenCalledTimes(1)
     expect(blocked.port.claimEditor.mock.calls[0]![1]).toMatchObject({ tab_state: 'blocked' })

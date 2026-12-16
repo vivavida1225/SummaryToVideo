@@ -70,28 +70,50 @@ const editorAttempt = editorNavigation.attempt
 const editorMessage = editorNavigation.message
 const editorBusy = computed(() => editorNavigation.busy.value || editorNavigation.navigating.value || publishing.busy.value ||
   (!!publishing.record.value && !['completed', 'failed', 'needs_attention', 'clipboard_failed'].includes(publishing.record.value.stage)))
-watch(infoxRun, record => { if (record) void editorNavigation.advance(record) })
+watch(infoxRun, record => {
+  if (record) void editorNavigation.advance(record, async () => {
+    const current = infoxRun.value
+    if (current?.id === record.id && current.video_id === record.video_id) {
+      await enterInfoxManualReview(current)
+    }
+  })
+})
+
+async function enterInfoxManualReview(record: InfoXRun): Promise<boolean> {
+  if (record.review_mode === 'manual_review' || record.can_enter_manual_review === undefined) return true
+  try {
+    const updated = await withInfoxSession(() => api.manualReviewInfox(record.id, record.version))
+    if (disposed || infoxRun.value?.id !== record.id) return false
+    if (updated.version >= infoxRun.value.version) infoxRun.value = updated
+    return infoxRun.value.review_mode === 'manual_review'
+  } catch (error) {
+    if (disposed || infoxRun.value?.id !== record.id) return false
+    infoxError.value = friendlyError(error)
+    try {
+      const latest = await withInfoxSession(() => api.infoxRun(record.id))
+      if (disposed || infoxRun.value?.id !== record.id) return false
+      if (latest.version >= infoxRun.value.version) infoxRun.value = latest
+      if (infoxRun.value.review_mode === 'manual_review') {
+        infoxError.value = ''
+        return true
+      }
+    } catch { /* Keep the warning and leave the explicit review action available. */ }
+    return false
+  }
+}
 
 async function reopenEditor() {
   if (!infoxRun.value || !manualReviewAvailable(infoxRun.value) || infoxStarting.value) return
   const record = infoxRun.value
-  editorNavigation.reserve()
+  editorNavigation.reserve('manual')
   infoxStarting.value = true
   try {
-    if (record.review_mode !== 'manual_review' && record.can_enter_manual_review !== undefined) {
-      const updated = await withInfoxSession(() => api.manualReviewInfox(record.id, record.version))
-      if (infoxRun.value?.id !== record.id) { editorNavigation.release(); return }
-      infoxRun.value = updated
+    if (!await enterInfoxManualReview(record) || disposed || infoxRun.value?.id !== record.id) {
+      editorNavigation.release()
+      return
     }
     await editorNavigation.begin(record.id, 'manual')
-    if (infoxRun.value?.id === record.id) await editorNavigation.advance(infoxRun.value)
-  } catch (error) {
-    editorNavigation.release()
-    infoxError.value = friendlyError(error)
-    try {
-      const latest = await withInfoxSession(() => api.infoxRun(record.id))
-      if (infoxRun.value?.id === record.id) infoxRun.value = latest
-    } catch { /* Keep the warning; never repeat the handoff or production automatically. */ }
+    if (!disposed && infoxRun.value?.id === record.id) await editorNavigation.advance(infoxRun.value)
   } finally { infoxStarting.value = false }
 }
 // Owned here so step layout changes never dispose it or replay its requests.
@@ -299,7 +321,7 @@ async function beginInfoxProduction() {
   actionBusy.value = true
   infoxStarting.value = true
   infoxError.value = ''
-  editorNavigation.reserve() // Must stay before the first await (click activation).
+  editorNavigation.reserve('automatic') // Must stay before the first await (click activation).
   let attached = false
   try {
     await flushCompressed()

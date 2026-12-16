@@ -106,7 +106,10 @@ it('2단계 경고를 보존하고 수기 전환 후 확인한 최신 영상으�
 })
 
 describe('InfoX 통합 제작 시작', { timeout: 15000 }, () => {
-  beforeEach(() => { sessionStorage.clear(); localStorage.clear(); sessionStorage.setItem('market-compressor.job-id', 'job-1') })
+  beforeEach(() => {
+    sessionStorage.clear(); localStorage.clear(); sessionStorage.setItem('market-compressor.job-id', 'job-1')
+    vi.spyOn(window, 'focus').mockImplementation(() => {})
+  })
   afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks() })
 
   it.each([

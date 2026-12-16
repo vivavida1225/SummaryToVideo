@@ -4,6 +4,7 @@ No production project, generation, video save, credentials or remote requests.
 The editor route is controlled, and cannot establish real login/playback.
 """
 
+import argparse
 import asyncio
 import json
 import shutil
@@ -22,7 +23,25 @@ from tests.test_api import Clipboard
 from tests.test_infox_generation import FakeClient, prepared
 
 
-def scenario(playwright, root, mode):
+def app_socket(extension):
+    if not extension:
+        sock = socket.socket()
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        sock.bind(('127.0.0.1', 0))
+        return sock
+    for port in range(8765, 8776):
+        sock = socket.socket()
+        try:
+            if hasattr(socket, 'SO_EXCLUSIVEADDRUSE'):
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+            sock.bind(('127.0.0.1', port))
+            return sock
+        except OSError:
+            sock.close()
+    raise RuntimeError('No free SummaryToVideo launcher port')
+
+
+def scenario(playwright, root, mode, *, extension=None):
     print(f'Running controlled scenario: {mode}', flush=True)
     with tempfile.TemporaryDirectory(prefix='infox-phase7-') as temporary:
         project = Path(temporary)
@@ -43,18 +62,37 @@ def scenario(playwright, root, mode):
             return await original(video_id)
         fake.video_state = gated
         app.state.infox_manager.client_factory = lambda: fake
-        sock = socket.socket(); sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); sock.bind(('127.0.0.1', 0))
+        sock = app_socket(extension)
         address = sock.getsockname()
         url = f'http://127.0.0.1:{sock.getsockname()[1]}'
         server = uvicorn.Server(uvicorn.Config(app, log_level='error'))
         thread = threading.Thread(target=lambda: server.run(sockets=[sock]), daemon=True); thread.start()
         browser = None
+        context = None
+        worker = None
         try:
             deadline = time.monotonic() + 10
             while not server.started and time.monotonic() < deadline: time.sleep(.02)
             assert server.started
-            browser = playwright.chromium.launch(channel='msedge', headless=True)
-            context = browser.new_context(viewport={'width': 1440, 'height': 1000})
+            if extension:
+                profile = project / 'browser'
+                context = playwright.chromium.launch_persistent_context(
+                    str(profile), channel='msedge', headless=False,
+                    args=['--enable-unsafe-extension-debugging', '--remote-debugging-port=0'],
+                    ignore_default_args=['--disable-extensions'],
+                    viewport={'width': 1440, 'height': 1000},
+                )
+                # Only this temporary profile accepts the extension through its loopback DevTools connection.
+                port, endpoint = (profile / 'DevToolsActivePort').read_text().splitlines()
+                isolated = playwright.chromium.connect_over_cdp(f'ws://127.0.0.1:{port}{endpoint}')
+                try:
+                    session = isolated.new_browser_cdp_session()
+                    session.send('Extensions.loadUnpacked', {'path': str(extension)})
+                finally:
+                    isolated.close()
+            else:
+                browser = playwright.chromium.launch(channel='msedge', headless=True)
+                context = browser.new_context(viewport={'width': 1440, 'height': 1000})
             studio_requests, editor_requests, unexpected, errors = [], [], [], []
             lost_ack = False
             def route(request_route):
@@ -81,15 +119,42 @@ def scenario(playwright, root, mode):
             page = context.new_page()
             page.on('pageerror', lambda error: errors.append(str(error)))
             context.add_init_script(f"sessionStorage.setItem('market-compressor.job-id', '{r.snapshot.job_id}')")
+            page.add_init_script("""(() => {
+              window.appFocusRequests = 0;
+              window.editorFocusRequests = 0;
+              const focusApp = window.focus.bind(window);
+              window.focus = () => { window.appFocusRequests++; focusApp(); };
+              const nativeOpen = window.open.bind(window);
+              window.open = (...args) => {
+                const tab = nativeOpen(...args);
+                if (!tab) return null;
+                return {
+                  get closed() { return tab.closed; },
+                  set opener(value) { tab.opener = value; },
+                  get document() { return tab.document; },
+                  close() { tab.close(); },
+                  focus() { window.editorFocusRequests++; tab.focus(); },
+                  location: {
+                    set href(url) { tab.location.href = url; },
+                    replace(url) { tab.location.replace(url); },
+                  },
+                };
+              };
+            })()""")
             page.goto(url, wait_until='networkidle')
+            def active_tab():
+                return worker.evaluate('async () => (await chrome.tabs.query({active:true, lastFocusedWindow:true}))[0].id')
+
+            if extension:
+                page.bring_to_front()
             # A restored confirmation never starts by itself; the user continues explicitly.
             start = page.get_by_role('button', name='확정본으로 제작 계속', exact=True)
-            expect(start).to_be_enabled()
+            expect(start).to_be_enabled(timeout=15000)
             assert not context.cookies('https://infox2.infomaxai.com')
             if mode == 'blocked':
                 page.evaluate('window.open = () => null')
                 start.click()
-                expect(page.get_by_text('팝업이 차단되었습니다.', exact=False)).to_be_visible()
+                expect(page.get_by_text('팝업이 차단되었거나', exact=False)).to_be_visible()
                 assert len(context.pages) == 1
             else:
                 if mode == 'assignment_failed':
@@ -103,11 +168,22 @@ def scenario(playwright, root, mode):
                             replace(){throw new Error('controlled navigation failure')}}};
                       };
                     }""")
-                with page.expect_popup() as pending: start.click()
+                page_opened = context.expect_page if extension else page.expect_popup
+                with page_opened() as pending: start.click()
                 waiting = pending.value
                 expect(waiting.get_by_role('heading', name='Controlled studio')).to_be_visible()
-                page.bring_to_front()
                 expect(page.get_by_text('대기 탭 확보', exact=False)).to_be_visible()
+                if extension:
+                    assert page.evaluate('window.appFocusRequests') == 0
+                    worker = context.service_workers[0] if context.service_workers else context.wait_for_event('serviceworker')
+                    owned = worker.evaluate('async () => chrome.storage.session.get(null)')
+                    assert len(owned) == 1
+                    key, app_tab_id = next(iter(owned.items()))
+                    editor_tab_id = int(key.removeprefix('waiting-tab:'))
+                    assert active_tab() == app_tab_id
+                else:
+                    assert page.evaluate('window.appFocusRequests') == 1
+                assert page.evaluate('window.editorFocusRequests') == 0
                 assert not editor_requests
                 if mode == 'closed':
                     waiting.close()
@@ -142,19 +218,33 @@ def scenario(playwright, root, mode):
                 toggle = page.get_by_role('button', name='펼치기 자동 제작·검사', exact=True)
                 if toggle.count(): toggle.click()
                 expect(page.get_by_text('무변경 재조회 검증 완료 · 서버 저장 없음', exact=True)).to_be_visible()
-            verified_unchanged(20000)
             automatic = mode in ('duplicate', 'normal', 'backend_restart')
+            if worker and automatic:
+                expect(waiting.get_by_role('heading', name='Controlled editor: signed in')).to_be_visible(timeout=20000)
+                assert active_tab() == editor_tab_id
+                page.bring_to_front()
+            verified_unchanged(20000)
+            confirmation = page.get_by_role('checkbox', name='InfoX에서 검토·수정 후 저장했으며, 현재 영상으로 게시합니다')
             if automatic:
                 expect(waiting.get_by_role('heading', name='Controlled editor: signed in')).to_be_visible()
-                page.bring_to_front()
-                expect(page.get_by_role('checkbox', name='InfoX에서 검토·수정 후 저장했으며, 현재 영상으로 게시합니다')).to_be_disabled()
                 expect(page.get_by_text('브라우저에 편집 URL 이동을 요청했습니다.', exact=False)).to_be_visible()
+                expect(confirmation).to_be_enabled()
+                expect(confirmation).not_to_be_checked()
+                expect(page.get_by_role('button', name='편집 완료 · 렌더 및 유튜브 업로드', exact=True)).to_be_disabled()
+                assert store.get(r.id).review_mode == 'manual_review'
+                if worker:
+                    assert page.evaluate('window.editorFocusRequests') == 0
+                else:
+                    assert page.evaluate('window.editorFocusRequests') == 1
                 assert len(editor_requests) == 1
                 page.get_by_role('button', name='로그인 필요 상태 기록', exact=True).click()
                 expect(page.get_by_text('사용자가 로그인 필요 상태를 기록했습니다.', exact=False)).to_be_visible()
             else:
                 page.wait_for_timeout(1200)
                 assert not editor_requests
+                expect(confirmation).to_be_disabled()
+                assert store.get(r.id).review_mode == 'automatic'
+                assert page.evaluate('window.editorFocusRequests') == 0
                 if mode == 'assignment_failed':
                     expect(page.get_by_text('브라우저 이동 요청이 실패했습니다.', exact=False)).to_be_visible()
                 if mode == 'lost_ack':
@@ -163,8 +253,12 @@ def scenario(playwright, root, mode):
             verified_unchanged()
             page.wait_for_timeout(1200)
             assert len(editor_requests) == (1 if automatic else 0)
+            if automatic:
+                expect(confirmation).to_be_enabled()
+                expect(confirmation).not_to_be_checked()
             with page.expect_popup() as reopened:
-                page.get_by_role('button', name='InfoX에서 검토·수정', exact=True).click()
+                button_name = '편집기 다시 열기' if automatic else 'InfoX에서 검토·수정'
+                page.get_by_role('button', name=button_name, exact=True).click()
             expect(reopened.value.get_by_role('heading', name='Controlled editor:', exact=False)).to_be_visible()
             page.bring_to_front()
             try:
@@ -181,21 +275,31 @@ def scenario(playwright, root, mode):
             for width in (390,1440):
                 page.set_viewport_size({'width':width,'height':1000})
                 assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
-                if mode == 'normal': page.screenshot(path=str(root / f'.runtime/infox-phase7-{width}.png'), full_page=True)
+                if mode == 'normal' and not extension:
+                    page.screenshot(path=str(root / f'.runtime/infox-phase7-{width}.png'), full_page=True)
             final = store.get(r.id)
             assert final.asset_save.state == 'unchanged_verified' and final.snapshot == r.snapshot
             assert len(studio_requests) == (0 if mode == 'blocked' else 1)
             assert fake.calls == ['project','generation'] and not unexpected and not errors
-            browser.close()
             return {'scenario':mode,'passed':True,'editor_requests':count,'remote_writes':0}
         finally:
+            gate.set()
+            if context: context.close()
             if browser and browser.is_connected(): browser.close()
-            gate.set(); server.should_exit = True; thread.join(timeout=10); sock.close()
+            server.should_exit = True; thread.join(timeout=10); sock.close()
 
 
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--extension', action='store_true', help='Run the installed-extension flow in an isolated Edge profile')
+    args = parser.parse_args()
     root = Path(__file__).resolve().parents[1]
     with sync_playwright() as playwright:
+        if args.extension:
+            for mode in ('normal', 'closed', 'lost_ack'):
+                print(scenario(playwright, root, mode, extension=root / 'edge-extension'))
+            print('PASS: extension leaves the app tab selected and activates the same InfoX project tab after verification')
+            return
         results = [scenario(playwright, root, mode) for mode in
                    ('normal','duplicate','blocked','closed','reload','assignment_failed','lost_ack','backend_restart')]
     report = {'controlled_local_api_edge': results, 'actual_infox_editor':False,
