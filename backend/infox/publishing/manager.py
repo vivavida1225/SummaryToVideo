@@ -20,12 +20,14 @@ class PublishStop(Exception):
 
 
 class PublicationManager:
-    def __init__(self, store, client_factory, clipboard, *, timeouts=None, poll_interval=2, downloads=None):
+    def __init__(self, store, client_factory, clipboard, *, timeouts=None, poll_interval=2, downloads=None,
+                 work_pc_link_sender=None):
         self.store, self.client_factory, self.clipboard = store, client_factory, clipboard
         self.timeouts = timeouts or PublishTimeouts()
         self.poll_interval = poll_interval
         self.tasks = {}
         self.downloads = downloads
+        self.work_pc_link_sender = work_pc_link_sender
 
     def active(self, id):
         return id in self.tasks and not self.tasks[id].done()
@@ -319,12 +321,25 @@ class PublicationManager:
                 raise RunError('copy_in_progress')
         elif r.clipboard_state != 'not_started' or r.stage != 'uploading':
             return r
-        r = self._transition(r, stage='copying_link', clipboard_state='intent_recorded')
+        transfer = r.work_pc_link_transfer
+        if not manual and self.work_pc_link_sender is not None:
+            transfer = 'waiting_for_copy'
+        r = self._transition(r, stage='copying_link', clipboard_state='intent_recorded', work_pc_link_transfer=transfer)
         try:
-            await asyncio.to_thread(self.clipboard.write, url)
+            clipboard_sequence = await asyncio.to_thread(self.clipboard.write, url)
         except Exception:
             return self._transition(r, stage='clipboard_failed', clipboard_state='failed', error_code='clipboard_error')
-        return self._transition(r, stage='completed', clipboard_state='copied', error_code=None)
+        if transfer == 'waiting_for_copy':
+            if self.work_pc_link_sender is None:
+                transfer = 'unavailable'
+            else:
+                r = self._transition(r, clipboard_state='copied', work_pc_link_transfer='requesting', error_code=None)
+                try:
+                    transfer = await asyncio.to_thread(self.work_pc_link_sender, clipboard_sequence)
+                except Exception:
+                    transfer = 'needs_attention'
+        return self._transition(r, stage='completed', clipboard_state='copied', work_pc_link_transfer=transfer,
+                                error_code=None)
 
     async def recover(self):
         try:
@@ -340,7 +355,9 @@ class PublicationManager:
                         result = verify_publish_stage(r, await self._read(client.render_logs(r.video_id)))
                     if result.status == 'completed' and r.stage == 'uploading':
                         r = self._transition(r, **result.evidence)
-                if r.uploaded_verified:
+                if r.clipboard_state == 'copied' and r.work_pc_link_transfer == 'requesting':
+                    self._transition(r, stage='completed', work_pc_link_transfer='needs_attention', error_code=None)
+                elif r.uploaded_verified:
                     self._transition(r, stage='clipboard_failed', clipboard_state='unknown', error_code='server_restarted')
                 else:
                     self._stop(r.id, 'server_restarted')

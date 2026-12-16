@@ -79,6 +79,7 @@ class PublishClipboard:
     def write(self, value):
         self.values.append(value)
         if self.fail: raise OSError('SECRET')
+        return len(self.values)
 
 
 async def settle(manager, id):

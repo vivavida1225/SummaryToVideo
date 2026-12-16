@@ -25,6 +25,7 @@ from .infox.editor import EditorClaim, EditorUpdate
 from .infox.publishing.models import PublishInput, RerenderInput, PublishTimeouts
 from .infox.publishing.store import PublicationStore
 from .infox.publishing.manager import PublicationManager
+from .infox.publishing.work_pc_link import request_work_pc_link
 from .infox.downloads.models import DownloadInput, RetryInput
 from .infox.downloads.store import DownloadStore
 from .infox.downloads.manager import DownloadManager
@@ -100,9 +101,11 @@ def create_app(settings: Settings | None = None, *, clipboard=None, compressor_f
     infox_manager = RunManager(infox_runs.store,
         lambda: InfoXClient(InfoXCredentials.load(settings.root), stream_auth='bearer'))
     publish_timeouts = PublishTimeouts()
+    work_pc_link_enabled = (settings.root / '.runtime' / 'infox-work-pc-link-auto-send.enabled').is_file()
     infox_publications = PublicationManager(PublicationStore(infox_runs.store),
         lambda: InfoXClient(InfoXCredentials.load(settings.root), stream_auth='bearer', timeout=publish_timeouts.read,
-                           connect_timeout=publish_timeouts.connect), manager.clipboard, timeouts=publish_timeouts)
+                           connect_timeout=publish_timeouts.connect), manager.clipboard, timeouts=publish_timeouts,
+        work_pc_link_sender=request_work_pc_link if work_pc_link_enabled else None)
     work_pc_enabled = (settings.root / '.runtime' / 'infox-work-pc-auto-send.enabled').is_file()
     infox_downloads = DownloadManager(
         DownloadStore(infox_publications.store), manager, lambda: infox_publications.client_factory(),

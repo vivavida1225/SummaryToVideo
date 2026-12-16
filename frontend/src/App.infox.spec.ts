@@ -305,10 +305,11 @@ describe('InfoX 단계형 화면', { timeout: 15000 }, () => {
   }
 
   it('완료 데이터는 이전 단계를 한 줄 요약으로 접고 검증된 링크와 다음 행동을 바로 보여준다', async () => {
-    installReady(publication())
+    installReady(publication({ work_pc_link_transfer: 'requested' }))
     render(App)
     const link = await screen.findByRole('link', { name: 'https://youtu.be/abcdefghijk' })
     expect(link).toBeVisible()
+    expect(screen.getByText('업무 PC로 링크 전송을 요청했습니다.')).toBeVisible()
     const toggles = screen.getAllByRole('button', { name: /^펼치기/ })
     expect(toggles.map(button => button.textContent?.trim())).toEqual(['펼치기 제작 준비', '펼치기 자동 제작·검사', '펼치기 InfoX 수기 검토·수정·게시'])
     expect(screen.getByText('기업명 검출 1 · 확인 불가 1 · 교체 0 · 교체 저장·검증 완료')).toBeVisible()

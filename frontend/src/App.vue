@@ -1386,6 +1386,9 @@ const infoxEditorStatusVisible = computed(() => !!editorAttempt.value || !!edito
                   </p>
                   <p v-if="publishing.record.value.stage === 'completed'">링크를 클립보드에 복사했습니다.</p>
                   <p v-else-if="publishing.record.value.stage === 'clipboard_failed'" class="inline-error">링크 복사에 실패했습니다. 업로드 결과와 링크는 보존되어 있습니다.</p>
+                  <p v-if="publishing.record.value.work_pc_link_transfer === 'requested'">업무 PC로 링크 전송을 요청했습니다.</p>
+                  <p v-else-if="publishing.record.value.work_pc_link_transfer === 'unavailable'" class="inline-error">업무 PC 자동 전송을 실행하지 못했습니다. 자료전송 프로그램에서 클립보드 보내기를 사용하세요.</p>
+                  <p v-else-if="publishing.record.value.work_pc_link_transfer === 'needs_attention'" class="inline-error">업무 PC 링크 전송 상태를 확인하지 못했습니다. 자료전송 프로그램에서 확인하세요.</p>
                   <InfoXDownloads v-if="infoxStep.complete.status !== 'waiting'" :key="publishing.record.value.id"
                     :publication-id="publishing.record.value.id" :uploaded-verified="publishing.record.value.uploaded_verified" />
                   <div v-if="!publishing.preparing.value" class="infox-actions">

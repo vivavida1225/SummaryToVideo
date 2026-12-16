@@ -40,6 +40,8 @@ class WindowsClipboard:
             (self.user.EmptyClipboard, [], wintypes.BOOL),
             (self.user.GetClipboardData, [wintypes.UINT], wintypes.HANDLE),
             (self.user.SetClipboardData, [wintypes.UINT, wintypes.HANDLE], wintypes.HANDLE),
+            (self.user.GetClipboardOwner, [], wintypes.HWND),
+            (self.user.GetClipboardSequenceNumber, [], wintypes.DWORD),
             (self.user.RegisterClipboardFormatW, [wintypes.LPCWSTR], wintypes.UINT),
             (self.user.CreateWindowExW, [wintypes.DWORD, wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.DWORD,
                 ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wintypes.HWND,
@@ -90,7 +92,7 @@ class WindowsClipboard:
             finally:
                 self.user.CloseClipboard()
 
-    def write(self, text: str):
+    def write(self, text: str) -> int:
         # A message-only window supplies a valid clipboard owner for SetClipboardData.
         with self.lock:
             owner = self.user.CreateWindowExW(0, 'STATIC', 'SummaryToVideoClipboard', 0,
@@ -116,6 +118,11 @@ class WindowsClipboard:
                 if not self.user.EmptyClipboard() or not self.user.SetClipboardData(13, handle):
                     raise OSError('클립보드 자동 복사에 실패했습니다.')
                 handle = None  # Ownership transferred to Windows.
+                self.user.CloseClipboard()
+                opened = False
+                # Windows may advance the sequence again when the clipboard closes.
+                sequence = self.user.GetClipboardSequenceNumber()
+                return sequence if self.user.GetClipboardOwner() == owner else 0
             finally:
                 if opened:
                     self.user.CloseClipboard()

@@ -101,6 +101,7 @@ class PublicationRecord(StrictModel):
     share_url: str | None = None
     uploaded_verified: bool = False
     clipboard_state: Literal['not_started', 'intent_recorded', 'copied', 'failed', 'unknown'] = 'not_started'
+    work_pc_link_transfer: Literal['waiting_for_copy', 'requesting', 'requested', 'unavailable', 'needs_attention'] | None = None
 
 
 class PublishEvent(StrictModel):

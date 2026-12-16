@@ -163,6 +163,7 @@ export interface PublicationRecord {
   youtube_video_id: string | null
   share_url: string | null
   clipboard_state: string
+  work_pc_link_transfer?: 'waiting_for_copy' | 'requesting' | 'requested' | 'unavailable' | 'needs_attention' | null
 }
 export interface DownloadItem {
   kind: 'script' | 'source' | 'video' | 'video_zip'
