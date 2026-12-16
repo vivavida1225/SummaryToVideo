@@ -21,6 +21,14 @@ from tests.test_infox_save import SavingClient
     ('반도체 수출 증가', ('수출입', '반도체')),
     ('원달러 환율 상승과 외국인 순매도', ('외국인', '환율')),
     ('유가증권시장', ('국내증시',)),
+    ('코스피 매도 사이드카와 VI 발동', ('거래제한', '국내증시')),
+    ('한국거래소 전광판', ('국내증시',)),
+    ('광주 반도체 산단 조성', ('건설', '반도체')),
+    ('고대역폭 메모리 수요', ('HBM', '반도체')),
+    ('방한 수요로 항공주와 여행주 강세', ('항공',)),
+    ('항공우주·방산주 강세', ('방산',)),
+    ('과기정통부 AI 예산과 데이터센터 투자', ('데이터센터', 'AI', '예산')),
+    ('보안 우려와 해킹에 따른 서버 점검', ('보안', '데이터센터')),
     ('투자 심리가 위축됐습니다.', ()),
 ])
 def test_topic_priority(text, topics):
@@ -28,7 +36,7 @@ def test_topic_priority(text, topics):
 
 
 def test_reviewed_catalog():
-    assert len(VISUALS) == 70
+    assert len(VISUALS) == 86
     assert all(len(key) == 64 and item['visual'] and item['topics'] for key, item in VISUALS.items())
 
 

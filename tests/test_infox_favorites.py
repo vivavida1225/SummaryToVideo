@@ -84,7 +84,8 @@ def test_unvalidated_uservideo_and_unusable_results_do_not_fallback():
     asyncio.run(scenario())
 
 
-def test_media_probe_is_bounded_and_never_forwards_credentials_or_redirects():
+@pytest.mark.parametrize('mime', ['video/mp4', 'application/octet-stream', 'binary/octet-stream'])
+def test_media_probe_is_bounded_and_never_forwards_credentials_or_redirects(mime):
     import httpx
     from backend.infox.client import InfoXClient
     from backend.infox.config import InfoXCredentials
@@ -94,7 +95,7 @@ def test_media_probe_is_bounded_and_never_forwards_credentials_or_redirects():
         assert request.headers.get('range') == 'bytes=0-31'
         assert 'authorization' not in request.headers and 'cookie' not in request.headers
         assert 'x-org-device-token' not in request.headers
-        return httpx.Response(206, headers={'content-type': 'video/mp4'}, content=b'\0\0\0\x20ftypisom'+b'\0'*20)
+        return httpx.Response(206, headers={'content-type': mime}, content=b'\0\0\0\x20ftypisom'+b'\0'*20)
     async def scenario():
         async with InfoXClient(InfoXCredentials(access_token='PRIVATE',device_token='DEVICE'),
                                media_transport=httpx.MockTransport(handler)) as client:
@@ -109,7 +110,8 @@ def test_media_probe_is_bounded_and_never_forwards_credentials_or_redirects():
 
 
 @pytest.mark.parametrize('status,mime,body', [(302,'video/mp4',b'ftyp'),(403,'video/mp4',b'ftyp'),
-    (200,'text/html',b'<html>'),(206,'video/mp4',b'not-an-mp4')])
+    (200,'text/html',b'<html>'),(206,'video/mp4',b'not-an-mp4'),
+    (206,'binary/octet-stream',b'not-an-mp4')])
 def test_media_probe_rejects_redirect_errors_and_incompatible_content(status,mime,body):
     import httpx
     from backend.infox.client import InfoXClient

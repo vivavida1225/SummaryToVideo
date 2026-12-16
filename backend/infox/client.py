@@ -368,7 +368,8 @@ class InfoXClient:
                 async with media.stream('GET', url, headers={'Range': 'bytes=0-31',
                         'Accept': 'video/mp4', 'Accept-Encoding': 'identity'}) as response:
                     if (response.status_code not in (200, 206) or
-                            response.headers.get('content-type', '').split(';')[0].lower() not in ('video/mp4', 'application/octet-stream')
+                            response.headers.get('content-type', '').split(';')[0].lower() not in (
+                                'video/mp4', 'application/octet-stream', 'binary/octet-stream')
                             or response.headers.get('content-encoding', 'identity') != 'identity'):
                         return False
                     async for chunk in response.aiter_bytes(chunk_size=32):

@@ -68,5 +68,21 @@
   "0db34a355aeda1211c5c56bbe49c3ef018d92dd55436cef340a19e48f0362055": {"visual":"송유관과 정유 설비","topics":["유가"]},
   "bb3ff3ee42e58362393c6b18dd54709908c675cd22c2bb4685cccda464e464db": {"visual":"거래 단말기와 시세 차트","topics":["수급"]},
   "1c0d24d95f178c4a55b89ae81d365e9d79e7936e7fbc6f55a1f7d7adc33616d2": {"visual":"해상 원유 시추와 채굴 설비","topics":["유가"]},
-  "23d5604e84bbc7568523f649345cefcfdc5651ba9c47b24d1727a113639fd8c3": {"visual":"딜링룸과 금융 시세 모니터","topics":["국내증시","수급","범용"]}
+  "23d5604e84bbc7568523f649345cefcfdc5651ba9c47b24d1727a113639fd8c3": {"visual":"딜링룸과 금융 시세 모니터","topics":["국내증시","수급","범용"]},
+  "af3cda0e033c8a52956daace3af3205e432e7d8d5478b2adfd2821fc09947b09": {"visual":"한국거래소 흰색 로고 깃발","topics":["거래제한","국내증시"]},
+  "5ed6418d3d253d002c2365dbf4f6e523106f4427cb9d56a3dbbc8fcbd65502ed": {"visual":"건설 현장과 공장 금속 가공","topics":["건설","제조업"]},
+  "998e60c97e6d49409675a895049d290827df3fb0eca0748cc66f8b85b58d7d9e": {"visual":"KF-21 전투기 비행","topics":["방산"]},
+  "b890f1d8ba6f9742f9d6f90485a784fe172669e83c0924e82d3e15a8f1371073": {"visual":"서울 ADEX 전시장의 전차와 장갑차","topics":["방산"]},
+  "e43952b13b64ceb1ec3aee7fbb96a09f3302c9c6c04ecefa0e6863b07ebf72a6": {"visual":"인천공항 체크인 대기줄","topics":["항공"]},
+  "cf1785298b9dff3f473a11b578ae252b66f17634f22e4f023861fe81a8e33ff4": {"visual":"공항 터미널과 여행객","topics":["항공"]},
+  "7ffd667862be4c6e6264cbd109f63669e021c33cda4bf0974de9ed7de819f011": {"visual":"국회 예산결산특별위원회 예산안 공청회","topics":["예산"]},
+  "02a96a9f0934479e2bc60703e0e5fe812356adbeadcda52e73386be030f58fc1": {"visual":"서버 랙과 네트워크 케이블","topics":["보안","데이터센터"]},
+  "0528f604b59e575e0da781509cc3d7aff9102ad4358cff870c8568d421d9e993": {"visual":"사무실과 노트북을 조작하는 손","topics":["보안"]},
+  "49c4e808403d8b93d13e9a556e6c57c88508218d491652c529b669e42bb828d1": {"visual":"컨테이너 야적장과 항만 크레인","topics":["수출입","해운","항구"]},
+  "4e35a32bdd29efd0d7b29f3754fe54b3afb5838242419c4297fac91c1046f2a2": {"visual":"항만 수로를 지나는 대형 화물선","topics":["해운","수출입"]},
+  "8ffc0964ee057083e61fa70b45a1237f667e305ec57ecea3ef063428509c60be": {"visual":"컨테이너 부두와 하역 크레인","topics":["수출입","해운","항구"]},
+  "f730a87ed3ae91e491953398a07e37ba040df1b319915181894c0a394e818aac": {"visual":"부두에 정박한 컨테이너선","topics":["수출입","해운","항구"]},
+  "5d483ee063864ac711b903151326ce5bcbd5149b023734eb13a60e1099b4c71b": {"visual":"SK하이닉스 전시 부스의 HBM 칩","topics":["HBM","반도체"]},
+  "a13f1b844852d9a89d5dc1b79b573eed1995bf24997ae205dbc6f27c923bb0fa": {"visual":"한국거래소 로고와 청사 외관","topics":["국내증시"]},
+  "c3c2369d34fea0d2d2d18fae4b6f8b4fcee2ab217661acfc268e605283f2df9f": {"visual":"한국거래소 주가·등락 전광판","topics":["국내증시","수급","범용"]}
 }
