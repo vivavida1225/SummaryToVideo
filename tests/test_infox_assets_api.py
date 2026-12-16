@@ -11,8 +11,15 @@ from tests.test_infox_generation import prepared, draft
 from tests.test_api import auth, client
 
 
-def ready_run(root):
+def ready_run(root, *, legacy=True):
     store, r = prepared(root)
+    if legacy:
+        # Existing company-replacement and recovery fixtures exercise persisted runs.
+        with store._edit(r.id, r.version) as (_, data):
+            data['snapshot']['settings']['replacement_search'] = '중국 대만 반도체'
+            data['replacement_plan']['policy'].update(search='중국 대만 반도체',
+                reuse_policy='random_six_second_sequence', max_probes=20)
+        r = store.get(r.id)
     for op, external_id in (('project', 'video-1'), ('generation', 'task-1')):
         r = store.begin_request(r.id, op, expected_version=r.version)
         r = store.record_outcome(r.id, op, 'accepted', external_id=external_id, expected_version=r.version)
@@ -144,7 +151,7 @@ def test_audit_click_during_automatic_continuation_does_not_steal_cas(tmp_path):
         release.set()
         await manager.wait(r.id)
         assert store.get(r.id).stage == 'ready_for_editor'
-        assert store.get(r.id).asset_save.state == 'unchanged_verified'
+        assert store.get(r.id).asset_save.state == 'saved_verified'
         assert fake.calls == ['project', 'generation']
         await manager.close()
     asyncio.run(scenario())
@@ -165,7 +172,7 @@ def test_automatic_audit_has_its_own_read_lifetime_after_tracking_completes(tmp_
         await manager.start(r.id)
         await manager.wait(r.id)
         assert store.get(r.id).stage == 'ready_for_editor'
-        assert store.get(r.id).asset_save.state == 'unchanged_verified'
+        assert store.get(r.id).asset_save.state == 'saved_verified'
         assert not manager.active(r.id)
         await manager.close()
     asyncio.run(scenario())

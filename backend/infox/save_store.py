@@ -28,7 +28,9 @@ class SaveStoreMixin:
                 raise RunError('save_already_verified')
             if plan.state == 'ready' and (not r.snapshot.settings.auto_replace or not plan.selections):
                 raise RunError('save_not_ready')
-            if plan.state == 'not_needed' and (plan.selections or r.asset_audit.counts()['detected']):
+            needs_plan = (r.snapshot.settings.auto_replace and len(r.snapshot.scenes) > 1
+                          if plan.policy.by_scene else r.asset_audit.counts()['detected'])
+            if plan.state == 'not_needed' and (plan.selections or needs_plan):
                 raise RunError('save_not_ready')
             # Claim a local check; this is NOT permission to replay a pending POST.
             data.update(stage='verifying_assets' if save.receipt_state != 'not_sent' else 'replacing_assets',

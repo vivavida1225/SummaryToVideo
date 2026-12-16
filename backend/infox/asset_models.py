@@ -11,6 +11,7 @@ class AuditModel(BaseModel):
 
 
 class AssetPolicy(AuditModel):
+    inspect_companies: bool = True
     aliases: tuple[str, ...] = ('삼성전자', 'SK하이닉스', '삼성', 'SK', '하이닉스', '삼전닉스')
     supported_templates: tuple[int, ...] = (1786,)
     max_nodes: int = Field(default=10000, ge=1, le=10000)
@@ -55,10 +56,10 @@ class AssetItem(AuditModel):
     layer_id: str
     item_index: int | None = Field(default=None, ge=0)
     reference: AssetReference
-    verdict: Literal['detected', 'not_detected', 'unknown', 'favorite_exempt']
+    verdict: Literal['detected', 'not_detected', 'unknown', 'favorite_exempt', 'assigned']
     hits: tuple[AssetHit, ...] = ()
     metadata_sources: tuple[str, ...] = ()
-    reason: Literal['metadata_inspected', 'company_detected', 'metadata_missing',
+    reason: Literal['auto_selected', 'metadata_inspected', 'company_detected', 'metadata_missing',
         'reference_incomplete', 'verified_favorite_replacement', 'ambiguous_media', 'metadata_unreadable']
 
 
@@ -86,7 +87,7 @@ class FavoriteReplacement(AuditModel):
     item_index: int | None = Field(default=None, ge=0)
     reference: AssetReference
     source: Literal['video', 'uservideo']
-    search: Literal['반도체', '중국 대만 반도체']
+    search: Literal['반도체', '중국 대만 반도체', '']
     favorites_only: Literal[True]
     saved_verified: Literal[True]
     verified_at: str

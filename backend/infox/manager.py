@@ -13,7 +13,7 @@ from .run_models import RunError, RunRecord, now
 from .service import creation_body
 from .store import RunStore
 from .tracking import task_event, verify_draft
-from .asset_models import AssetAudit
+from .asset_models import AssetAudit, AssetPolicy
 from .assets import audit_assets
 from .planner import prepare_plan
 from .plan_models import ReplacementPlan, PreservationChecks
@@ -196,6 +196,7 @@ class RunManager:
                 report = AssetAudit(state='needs_attention', audited_at=now(), error_code='draft_changed')
             else:
                 report = audit_assets(state, template_id=r.snapshot.settings.template_id,
+                    policy=AssetPolicy(inspect_companies=not r.replacement_plan.policy.by_scene),
                     run_id=r.id, video_id=r.video_id, verified_replacements=r.favorite_replacements)
         except InfoXError as error:
             code = 'authentication_required' if error.code in ('auth_expired', 'permission_denied', 'configuration_error') else 'read_failed'
@@ -203,7 +204,8 @@ class RunManager:
         except Exception:
             report = AssetAudit(state='needs_attention', audited_at=now(), error_code='read_failed')
         recorded=self.store.record_audit(r.id, report, expected_version=r.version)
-        if recorded.asset_audit.state=='completed' and (recorded.snapshot.settings.auto_replace
+        if recorded.asset_audit.state=='completed' and (recorded.replacement_plan.policy.by_scene
+                or recorded.snapshot.settings.auto_replace
                 or recorded.asset_audit.counts()['detected'] == 0):
             return await prepare_plan(self.store,client,recorded)
         return recorded

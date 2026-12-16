@@ -191,17 +191,22 @@ export interface PublishCharge {
 
 export interface InfoXReplacementPlan {
   state: string
+  error_scene?: number | null
   error_code?: string | null
   policy?: { search: string; reuse_policy: string }
   search_evidence?: { total: number; pages: number; search?: string } | null
   checks?: Record<string, boolean>
   selections: Array<{
     target: { scene_index: number; layer_id: string; item_index: number | null }
+    topics?: string[]
     slot_frames: number
     candidate: { id: string; title: string; video_id: string; bucket: string; segment: string;
       frame_index: number; timestamp: number; duration: number }
     available_candidates?: number | null
     clips?: Array<{
+      visual?: string
+      reason?: string
+      generic?: boolean
       candidate: { id: string; title: string; video_id: string; bucket: string; segment: string;
         frame_index: number; timestamp: number; duration: number }
       slot_frames: number

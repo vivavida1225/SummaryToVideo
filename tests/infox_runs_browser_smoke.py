@@ -31,7 +31,8 @@ class BrowserClient(FakeClient):
     def __init__(self, store, record, *, incomplete):
         super().__init__(store, record)
         self.incomplete = incomplete
-        self.favorites = FavoritesClient([favorite(), favorite(1)])
+        self.favorites = FavoritesClient([favorite(title='미국 연준'), favorite(1, title='케빈 워시 기자회견'),
+                                          favorite(2, title='여의도 증권가'), favorite(3, title='서울 도심')])
         self.favorite_segment_available = self.favorites.favorite_segment_available
         self.saved_state = None
         self.save_count = 0
@@ -207,47 +208,36 @@ def main():
                 editor.fill('새로운 수정본')
                 expect(page.get_by_text('현재 편집본 또는 설정이 확정본과 다릅니다.', exact=True)).to_be_visible()
                 assert app.state.infox_runs.get(record['id']).snapshot.text == edited
-                def evidence():
-                    summary = page.get_by_text('장면별 검사·교체 근거', exact=True)
-                    if summary.locator('xpath=..').get_attribute('open') is None: summary.click()
-                evidence()
-                expect(page.get_by_role('region', name='기업 에셋 검사 결과')).to_be_visible()
-                expect(produce.get_by_text('배정 구조나 필수 정보를 확인하지 못했습니다.', exact=True)).to_be_visible()
+                expect(produce.get_by_text('1장면 missing_layer', exact=True)).to_be_visible()
                 assert fake.calls == ['project', 'generation']
                 assert run_manager.store.get(record['id']).tracking.draft.ready
                 assert run_manager.store.get(record['id']).snapshot.text == edited
                 page.reload(wait_until='networkidle')
                 expect_warning()
                 assert len(start_requests) == 1 and fake.calls == ['project', 'generation']
-                evidence()
-                # Reinspection changes only asset metadata, never the transmission snapshot.
+                # Reinspection reads a repaired graph, preserving the transmission snapshot.
                 fake.incomplete = False
                 page.get_by_role('button', name='배정 에셋 다시 검사', exact=True).click()
-                expect(page.get_by_text('기업명 검출 1 · 메타데이터 미검출 2 · 확인 불가 1 · 즐겨찾기 예외 0', exact=True)).to_be_visible(timeout=10000)
-                expect(page.get_by_text('삼성전자 · tags[0]', exact=True)).to_be_visible()
-                expect(page.get_by_text('해당 파일의 검사할 메타데이터가 없습니다.', exact=True)).to_be_visible()
-                expect(page.get_by_text('확인 불가 항목은 미검출처럼 교체 대상에서 제외하며, 다음 단계 진행을 막지 않습니다.', exact=True)).to_be_visible()
+                plan = produce.get_by_role('region', name='장면별 즐겨찾기 배치')
+                pending = plan.get_by_text('배치안 검증 완료 · 저장 전', exact=True)
+                expect(pending).to_be_visible(timeout=10000)
                 page.reload(wait_until='networkidle')
-                evidence()
-                expect(page.get_by_text('기업명 검출 1 · 메타데이터 미검출 2 · 확인 불가 1 · 즐겨찾기 예외 0', exact=True)).to_be_visible()
-                expect(page.get_by_text('교체 계획 검증 완료 · 서버에는 저장하지 않았습니다.', exact=True)).to_be_visible(timeout=10000)
+                expect(plan.get_by_text('기존 화면 유지', exact=True)).to_be_visible()
+                expect(pending).to_be_visible(timeout=10000)
                 assert run_manager.store.get(record['id']).stage == 'replacement_planned'
                 assert run_manager.store.get(record['id']).snapshot.text == edited
                 assert fake.calls == ['project', 'generation'] and len(start_requests) == 1
-                # Keep the unknown metadata and plan only the detected asset.
-                # Favorite titles containing a restricted company remain eligible.
-                expect(page.get_by_text('대체 대상 1개 · 배치 클립 1개 · 서로 다른 에셋 1개', exact=True)).to_be_visible()
+                expect(plan.get_by_text('즐겨찾기 4개 · 1개 장면 · 영상 2개 배치', exact=True)).to_be_visible()
                 chosen = run_manager.store.get(record['id']).replacement_plan.selections
-                assert len(chosen) == 1 and len(chosen[0].clips) == 1
-                assert chosen[0].clips[0].candidate.id in {'item-0', 'item-1'}
+                assert len(chosen) == 1 and chosen[0].target.scene_index == 1
+                assert {clip.candidate.id for clip in chosen[0].clips} == {'item-2', 'item-3'}
                 page.reload(wait_until='networkidle')
-                evidence()
-                expect(page.get_by_text('교체 계획 검증 완료 · 서버에는 저장하지 않았습니다.', exact=True)).to_be_visible()
+                expect(pending).to_be_visible()
                 fake.recheck_seen = threading.Event()
                 page.get_by_role('button', name='고정한 교체 계획 다시 확인', exact=True).click()
                 expect(produce.get_by_text('후보 선택과 로컬 변환을 확인하는 중…', exact=True)).to_be_visible()
                 fake.recheck_seen.set()
-                expect(page.get_by_text('교체 계획 검증 완료 · 서버에는 저장하지 않았습니다.', exact=True)).to_be_visible(timeout=10000)
+                expect(pending).to_be_visible(timeout=10000)
                 assert run_manager.store.get(record['id']).replacement_plan.selections == chosen
                 assert run_manager.store.get(record['id']).favorite_replacements == ()
                 assert fake.calls == ['project','generation'] and len(start_requests) == 1
@@ -260,7 +250,7 @@ def main():
                 assert reviewed.review_mode == 'manual_review' and reviewed.asset_save.state == 'not_started'
 
                 # A fresh snapshot exercises automatic replacement and server readback.
-                edited = '수정본 첫 장면\n수정본 둘째 장면'
+                edited = '수정본 첫 장면\n미국 기준금리 인하 기대'
                 editor.fill(edited)
                 confirm.check()
                 with page.expect_response(lambda response: response.url.endswith('/infox-runs')
@@ -277,28 +267,23 @@ def main():
                 expect(produce).to_have_attribute('data-status', 'done', timeout=10000)
                 final = run_manager.store.get(automatic_id)
                 assert final.snapshot.text == edited
-                assert final.asset_save.state == 'saved_verified' and len(final.favorite_replacements) == 1
+                assert final.asset_save.state == 'saved_verified' and len(final.favorite_replacements) == 2
                 assert run_manager.store.get(reviewed.id) == reviewed
-                def produce_open():
-                    # A finished step is folded to a one-line summary; expand to read its record.
-                    toggle = produce.get_by_role('button', name='펼치기 자동 제작·검사', exact=True)
-                    if toggle.count(): toggle.click()
-                produce_open()
+                expect(plan.get_by_text('저장된 자동 배치안', exact=True)).to_be_visible()
                 expect(page.get_by_text('서버 저장·재조회 검증 완료', exact=True)).to_be_visible()
                 saved_state = automatic.saved_state
                 assert automatic.save_count == 1 and saved_state['context']['data']['inputText'] == edited
                 final_media = saved_state['video']['scenes'][0]['rootShape']['layers']['assigned']['props']['media']
-                assert final_media['image_files'][0]['segment'] == final.replacement_plan.selections[0].candidate.segment
-                assert final_media['image_files'][1]['filename'] == 'neutral.jpg'
-                assert final_media['image_files'][2]['filename'] == 'missing.jpg'
+                assert [item['filename'] for item in final_media['image_files']] == ['hit.jpg', 'neutral.jpg', 'missing.jpg']
+                second = saved_state['video']['scenes'][1]['rootShape']['layers']['media']['props']['media']
+                assert {item['title'] for item in second['image_files']} == {'미국 연준', '케빈 워시 기자회견'}
                 page.reload(wait_until='networkidle')
-                expect(page.get_by_text('서버 저장·재조회 검증 완료', exact=True)).not_to_be_visible()
-                produce_open()
+                expect(plan.get_by_text('미국금리', exact=True)).to_be_visible()
                 expect(page.get_by_text('서버 저장·재조회 검증 완료', exact=True)).to_be_visible()
                 assert fake.save_count == 0 and automatic.save_count == 1
                 assert fake.calls == automatic.calls == ['project', 'generation']
                 assert start_requests == [f'{url}/api/infox-runs/{r.id}/start' for r in (reviewed, final)]
-                expect(page.get_by_text('교체 계획 검증 완료 · 서버에는 저장하지 않았습니다.', exact=True)).not_to_be_visible()
+                expect(pending).not_to_be_visible()
                 # Verify layout and capture only synthetic test data.
                 # The changed script keeps the preparation step open for a new run.
                 editor.fill('다음 검토용 대본')
@@ -308,7 +293,7 @@ def main():
                     page.get_by_text('기본 제목 설정', exact=True).click()
                     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
                     page.get_by_role('heading', name='InfoX 영상 제작').scroll_into_view_if_needed()
-                    page.screenshot(path=str(root / f'.runtime/infox-title-{width}.png'), full_page=True)
+                    page.screenshot(path=str(project / f'infox-scenes-{width}.png'), full_page=True)
                     page.get_by_text('기본 제목 설정', exact=True).click()
                 assert not errors, errors
                 assert not publication.calls

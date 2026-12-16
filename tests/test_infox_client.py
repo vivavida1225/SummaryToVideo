@@ -178,6 +178,20 @@ def test_search_rejects_invalid_schema_or_nonfavorite_results(body):
     run(scenario())
 
 
+def test_account_favorites_query_has_no_keyword_or_date_filter():
+    def handler(req):
+        assert req.url.path == '/infomaxai/recommand/video'
+        body = json.loads(req.content)
+        assert body['favorites_only'] and body['include_politics']
+        assert body['search'] == '' and 'date_from' not in body
+        return httpx.Response(200, json={'total': 0, 'items': [], 'skip': 0, 'limit': 50})
+
+    async def scenario():
+        async with InfoXClient(InfoXCredentials(access_token='test'), transport=httpx.MockTransport(handler)) as c:
+            assert (await c.search_favorites(search=''))['total'] == 0
+    run(scenario())
+
+
 def test_transient_transport_error_retries_read_without_leaking_details():
     attempts = 0
 

@@ -101,7 +101,7 @@ def audit_assets(state: dict, *, template_id: int, run_id: str, video_id: str,
                  verified_replacements: tuple = (), policy: AssetPolicy | None = None) -> AssetAudit:
     policy = policy or AssetPolicy()
     items, issues = [], []
-    patterns = tuple(_patterns(policy))
+    patterns = tuple(_patterns(policy)) if policy.inspect_companies else ()
     budget = [policy.max_nodes]
 
     def issue(code, scene=None, layer=None):
@@ -246,6 +246,11 @@ def audit_assets(state: dict, *, template_id: int, run_id: str, video_id: str,
                     if exempt:
                         items.append(AssetItem(scene_index=si, scene_id=scene_id, layer_id=lid, item_index=index,
                             reference=ref, verdict='favorite_exempt', reason='verified_favorite_replacement'))
+                        continue
+                    if not policy.inspect_companies:
+                        items.append(AssetItem(scene_index=si, scene_id=scene_id, layer_id=lid, item_index=index,
+                            reference=ref, verdict='assigned' if valid_ref else 'unknown',
+                            reason='auto_selected' if valid_ref else 'reference_incomplete'))
                         continue
                     if candidates is None:
                         candidates = []

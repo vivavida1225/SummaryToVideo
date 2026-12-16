@@ -119,7 +119,7 @@ const infoxStageLabels: Record<string, string> = {
   project_created: '프로젝트 접수 · 영상 ID 확보', starting_generation: '시안 제작 시작 요청 중',
   generating: '시안 제작 중 · 현재 작업의 완료 신호 대기', checking_draft: '완료 신호 수신 · 대본·음성·자막 확인 중',
   draft_ready: '시안 준비 확인 · 에셋 검사를 시작할 수 있습니다.',
-  auditing_assets: '실제 배정 에셋의 기업명 검사 중', assets_audited: '기업 에셋 검사 완료 · 교체는 다음 단계입니다.',
+  auditing_assets: '장면별 배치 구조 확인 중', assets_audited: '장면별 배치 구조 확인 완료',
   selecting_favorites: '즐겨찾기 후보와 로컬 교체 계획 확인 중', replacement_planned: '로컬 교체 계획 준비 · 서버 저장 전',
   replacing_assets: '최신 상태와 교체 대상 확인 중', saving_assets: 'InfoX 편집 데이터 저장 중',
   verifying_assets: '서버 재조회 · 적용과 보존 검증 중', ready_for_editor: '서버 데이터 검증 완료 · 수동 편집기 확인 가능',
@@ -872,7 +872,8 @@ const infoxManualActions = computed<InfoxAction[]>(() => {
   if (unsaved && run.tracking?.completion_seen && !run.requires_reconciliation &&
       (['draft_ready', 'assets_audited', 'replacement_planned', 'needs_attention'].includes(run.stage) || (run.stage === 'auditing_assets' && !run.tracking_active))) {
     actions.push({ key: 'audit', disabled: tracked, run: auditInfox,
-      label: !run.asset_audit || run.asset_audit.state === 'not_started' ? '기업 에셋 검사' : '배정 에셋 다시 검사' })
+      label: !run.asset_audit || run.asset_audit.state === 'not_started'
+        ? (scenePlan.value ? '장면별 배치 구조 확인' : '기업 에셋 검사') : '배정 에셋 다시 검사' })
   }
   return actions
 })
@@ -967,13 +968,24 @@ const infoxNext = computed(() => {
   return '검증된 영상 링크를 확인하세요.'
 })
 
+const scenePlan = computed(() => {
+  const plan = infoxRun.value?.replacement_plan
+  return plan?.policy?.reuse_policy === 'scene_favorites_v1' ? plan : null
+})
+const sceneSummary = computed(() => {
+  const plan = scenePlan.value
+  if (!plan) return undefined
+  if (!infoxRun.value?.snapshot.settings.auto_replace) return '자동 배치 사용 안 함'
+  const count = plan.selections.reduce((sum, item) => sum + (item.clips?.length ?? 0), 0)
+  return count ? `1장면 유지 · ${plan.selections.length}개 장면 · 즐겨찾기 ${count}개 배치안` : '장면별 즐겨찾기 배치'
+})
 const infoxSummaries = computed<Partial<Record<InfoxStepKey, string>>>(() => {
   const run = infoxRun.value
   const assets = infoxAssets.value
   const record = publishing.record.value
   return {
     prepare: run ? `전송본 v${run.snapshot.revision} · ${run.snapshot.scenes.length}장면 · ${run.snapshot.settings.title}` : undefined,
-    produce: assets ? `기업명 검출 ${assets.detected} · 확인 불가 ${assets.unknown} · 교체 ${assets.replacements ?? '-'}${assets.saveLabel ? ` · ${assets.saveLabel}` : ''}` : undefined,
+    produce: sceneSummary.value ?? (assets ? `기업명 검출 ${assets.detected} · 확인 불가 ${assets.unknown} · 교체 ${assets.replacements ?? '-'}${assets.saveLabel ? ` · ${assets.saveLabel}` : ''}` : undefined),
     publish: record ? `${record.attempt_number ?? 1}회차 · 기준일 ${record.snapshot.market_date} · ${publishStages[record.stage] ?? '상태 확인 필요'}` : undefined,
     complete: record?.uploaded_verified && record.share_url ? record.share_url : undefined,
   }
@@ -1252,7 +1264,7 @@ const infoxEditorStatusVisible = computed(() => !!editorAttempt.value || !!edito
                   <p class="infox-settings">제작 설정: 템플릿 1786 · 남/아나운서/당당 · 속도 1.0 · 목표 60초</p>
                   <label class="transcribe-toggle">
                     <input v-model="infoxAutoReplace" type="checkbox" :disabled="inputBusy || infoxLoading || !!infoxPending" />
-                    <span>반도체 즐겨찾기 자동 대체 사용</span>
+                    <span>즐겨찾기 영상 자동 배치 사용</span>
                   </label>
                   <label v-if="infoxNeedsReview" class="transcribe-toggle">
                     <input v-model="infoxReviewConfirmed" type="checkbox" :disabled="inputBusy || infoxLoading || !!infoxPending" />
@@ -1262,7 +1274,7 @@ const infoxEditorStatusVisible = computed(() => !!editorAttempt.value || !!edito
                 <div v-if="infoxRun" class="infox-confirmed">
                   <p><strong>{{ infoxRun.stage === 'prepared' ? '전송본이 확정되었습니다.' : '확정본으로 실행한 기록입니다.' }}</strong></p>
                   <p>확정 대본 버전 {{ infoxRun.snapshot.revision }} · {{ infoxRun.snapshot.scenes.length }}장면 · {{ infoxRun.snapshot.settings.title }}</p>
-                  <p>자동 대체 {{ infoxRun.snapshot.settings.auto_replace ? '사용' : '사용 안 함' }}</p>
+                  <p>{{ scenePlan ? '즐겨찾기 영상 자동 배치' : '자동 대체' }} {{ infoxRun.snapshot.settings.auto_replace ? '사용' : '사용 안 함' }}</p>
                   <template v-if="infoxRestartable">
                     <p>수정본으로 제작하면 새 실행을 만듭니다. 기존 실행과 영상은 변경하지 않습니다.</p>
                     <button type="button" class="ghost-button" :disabled="!!infoxStartBlocker || inputBusy || infoxStarting"
@@ -1272,26 +1284,36 @@ const infoxEditorStatusVisible = computed(() => !!editorAttempt.value || !!edito
                 </div>
               </InfoXStep>
 
-              <InfoXStep :step="infoxStep.produce" :current="infoxCurrent.key === 'produce'" :summary="infoxSummaries.produce">
+              <InfoXStep :step="infoxStep.produce" :current="infoxCurrent.key === 'produce'" :summary="infoxSummaries.produce"
+                :force-open="!!scenePlan?.selections.length && infoxRun?.review_mode !== 'manual_review'">
                 <template v-if="infoxRun">
                   <p v-if="infoxTrackingError" class="inline-error">{{ infoxTrackingError }}</p>
                   <p v-if="infoxRun.requires_reconciliation" class="inline-error">접수 여부 확인이 필요합니다. 기존 실행은 다시 전송하지 않습니다.</p>
                   <p v-if="infoxRun.tracking?.progress != null && infoxActiveStages.has(infoxRun.stage) && !infoxRun.tracking.completion_seen">완료 판정은 작업 이벤트와 결과 검증을 기다립니다.</p>
-                  <ul v-if="infoxAssets" class="infox-counts" aria-label="에셋 검사·교체 요약">
+                  <InfoXReplacementPlan v-if="scenePlan && infoxRun.snapshot.settings.auto_replace" :plan="scenePlan"
+                    :save-started="!!infoxRun.asset_save && infoxRun.asset_save.state !== 'not_started'"
+                    :saved="infoxRun.asset_save?.state === 'saved_verified'" />
+                  <ul v-if="infoxAssets && !scenePlan" class="infox-counts" aria-label="에셋 검사·교체 요약">
                     <li><strong>{{ infoxAssets.detected }}</strong>기업명 검출</li>
                     <li><strong>{{ infoxAssets.unknown }}</strong>확인 불가</li>
                     <li><strong>{{ infoxAssets.replacements ?? '-' }}</strong>교체 대상</li>
                     <li><strong>{{ infoxAssets.notDetected + infoxAssets.exempt }}</strong>미검출·예외</li>
                   </ul>
                   <p v-if="infoxAssets && !infoxAssets.audited">배정 에셋 검사 중입니다.</p>
-                  <p v-if="infoxAssets?.unknown">확인 불가 {{ infoxAssets.unknown }}개는 교체 대상에서 제외하고 진행을 막지 않습니다.</p>
-                  <p v-if="!infoxRun.snapshot.settings.auto_replace">이 전송본은 자동 대체를 사용하지 않습니다.</p>
+                  <p v-if="!scenePlan && infoxAssets?.unknown">확인 불가 {{ infoxAssets.unknown }}개는 교체 대상에서 제외하고 진행을 막지 않습니다.</p>
+                  <p v-if="scenePlan && infoxRun.asset_audit?.state === 'needs_attention'" class="inline-error">
+                    장면 구조를 확인하지 못했습니다. {{ infoxRun.asset_audit.error_code }}
+                    <span v-for="(issue, index) in infoxRun.asset_audit.issues" :key="index">
+                      {{ issue.scene_index != null ? (issue.scene_index + 1) + '장면' : '' }} {{ issue.code }}
+                    </span>
+                  </p>
+                  <p v-if="!infoxRun.snapshot.settings.auto_replace">이 전송본은 자동 배치를 사용하지 않습니다.</p>
                   <InfoXAssetSave v-if="infoxRun.asset_save" :save="infoxRun.asset_save" />
                   <div v-if="infoxSecondary.length" class="infox-actions">
                     <button v-for="action in infoxSecondary" :key="action.key" type="button" class="ghost-button"
                       :disabled="action.disabled" @click="action.run()">{{ action.label }}</button>
                   </div>
-                  <details v-if="infoxRun.asset_audit?.state && infoxRun.asset_audit.state !== 'not_started' || infoxRun.replacement_plan?.state && infoxRun.replacement_plan.state !== 'not_started'" class="infox-disclosure">
+                  <details v-if="!scenePlan && (infoxRun.asset_audit?.state && infoxRun.asset_audit.state !== 'not_started' || infoxRun.replacement_plan?.state && infoxRun.replacement_plan.state !== 'not_started')" class="infox-disclosure">
                     <summary>장면별 검사·교체 근거</summary>
                     <InfoXAssetAudit v-if="infoxRun.asset_audit" :audit="infoxRun.asset_audit" :save-started="!!infoxRun.asset_save && infoxRun.asset_save.state !== 'not_started'" />
                     <InfoXReplacementPlan v-if="infoxRun.replacement_plan" :plan="infoxRun.replacement_plan" :save-started="!!infoxRun.asset_save && infoxRun.asset_save.state !== 'not_started'" />

@@ -4,6 +4,23 @@ import InfoXReplacementPlan from './InfoXReplacementPlan.vue'
 afterEach(cleanup)
 
 describe('InfoXReplacementPlan', () => {
+  it('shows saved scene topics and visual reasons independently of company detection', () => {
+    const candidate = {id:'a',title:'미국 연준',video_id:'s',bucket:'b',segment:'a.mp4',
+      frame_index:0,timestamp:0,duration:6}
+    render(InfoXReplacementPlan, {props:{saved:true,plan:{state:'ready',
+      policy:{search:'',reuse_policy:'scene_favorites_v1'},search_evidence:{total:70,pages:2},
+      selections:[{target:{scene_index:1,layer_id:'media',item_index:null},topics:['미국금리'],
+        slot_frames:300,candidate,clips:[
+          {candidate,visual:'연준 건물',reason:'미국금리 · 화면 확인',slot_frames:150,result_item_index:0},
+          {candidate:{...candidate,id:'b'},visual:'여의도 전경',reason:'범용 · 화면 확인',slot_frames:150,result_item_index:1},
+        ]}]}}})
+    expect(screen.getByText('저장된 자동 배치안')).toBeVisible()
+    expect(screen.getByText('기존 화면 유지')).toBeVisible()
+    expect(screen.getByText('2장면')).toBeVisible()
+    expect(screen.getByText('범용 · 화면 확인')).toBeVisible()
+    expect(screen.getAllByText('5초')).toHaveLength(2)
+  })
+
   it('기업명 포함 즐겨찾기 선택과 서버 미저장 계획을 구분한다', () => {
     render(InfoXReplacementPlan, { props: { plan: { state: 'ready', selections: [{
       target: { scene_index: 0, layer_id: 'media', item_index: 1 }, slot_frames: 360,

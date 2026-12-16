@@ -161,6 +161,7 @@ class FakeClient:
         self.lost, self.failed, self.delayed = lost, failed, delayed
         self.disconnect, self.missing = disconnect, missing
         self.calls, self.reads, self.connections = [], 0, 0
+        self.saved = None
         self.started = asyncio.Event()
 
     async def __aenter__(self): return self
@@ -187,10 +188,28 @@ class FakeClient:
 
     async def video_state(self, video_id):
         self.reads += 1
+        if self.saved:
+            return copy.deepcopy(self.saved)
         value = draft(self.record)
+        value['context'] = None
         if self.reads <= self.delayed:
             value['video']['scenes'] = []
         return value
+
+    async def search_favorites(self, **request):
+        from tests.test_infox_favorites import favorite
+        assert request['search'] == ''
+        return {'items': [favorite(0, title='여의도 증권가'), favorite(1, title='뉴욕 도시 전경')],
+                'total': 2, 'skip': 0, 'limit': request['limit']}
+
+    async def favorite_segment_available(self, raw):
+        return True
+
+    async def save_video_context(self, video_id, body):
+        assert self.saved is None
+        self.saved = {**draft(self.record), 'video': body['video'], 'context': body['contextData'],
+                      'updated_at': '2026-11-02T02:00:00Z'}
+        return self.saved['updated_at']
 
     async def render_logs(self, video_id): return {'logs': []}
 
@@ -264,7 +283,7 @@ def test_manager_one_shot_admission_early_event_reconnect_and_delayed_data(tmp_p
         await manager.wait(record.id)
         final = store.get(record.id)
         assert final.stage == 'ready_for_editor' and final.asset_audit.state == 'completed'
-        assert final.asset_save.state == 'unchanged_verified' and final.favorite_replacements == ()
+        assert final.asset_save.state == 'saved_verified' and len(final.favorite_replacements) == 2
         assert final.video_id == 'video-1' and final.task_id == 'task-1'
         assert final.tracking.completion_seen and final.tracking.draft.ready
         assert final.tracking.event_count == 1 and final.tracking.reconnects >= 1
@@ -335,7 +354,7 @@ def test_start_api_is_guarded_and_background_run_can_be_polled(tmp_path):
             if result['stage'] == 'ready_for_editor': break
             time.sleep(.01)
         assert result['stage'] == 'ready_for_editor'
-        assert result['asset_save']['state'] == 'unchanged_verified'
+        assert result['asset_save']['state'] == 'saved_verified'
         assert result['editor_url'].endswith('/video-1?chatboxView=script')
         assert fake.calls == ['project', 'generation']
 

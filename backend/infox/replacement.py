@@ -127,10 +127,14 @@ def slot_durations(kind, media, budget):
     return result
 
 
-def _target_node(state, target):
+def _target_node(state, target, *, whole_scene=False):
     try:
         scene=state['video']['scenes'][target.scene_index]
-        if not target.scene_id or scene['id']!=target.scene_id or target.verdict!='detected':
+        if not target.scene_id or scene['id']!=target.scene_id:
+            raise PlanError('source_changed')
+        if whole_scene and (target.scene_index == 0 or target.item_index not in (None, 0)):
+            raise PlanError('source_changed')
+        if not whole_scene and target.verdict!='detected':
             raise PlanError('source_changed')
         layers=scene['rootShape']['layers']; stack=['ROOT']; seen=set()
         while stack:

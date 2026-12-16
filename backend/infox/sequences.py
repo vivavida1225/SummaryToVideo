@@ -47,6 +47,25 @@ def make_sequence_choices(state, audit, candidates, *, rng=None):
     return tuple(result)
 
 
+def _source(state, choice):
+    """Scene plans replace a full track, independent of its previous cut points."""
+    scene, node, media, _ = _target_node(state, choice.target, whole_scene=bool(choice.topics))
+    budget = _scene_frames(state, scene)
+    if not choice.topics:
+        return media, slot_durations(node['type']['resolvedName'], media, budget)
+    # These describe the outgoing sketch search, never the new footage.
+    obsolete = {'sketch_segment_id', 'sketch_term_hits', '_requires_jina'}
+    def layout(item):
+        return _layout({key: value for key, value in item.items() if key not in obsolete})
+    outer = layout(media)
+    layouts = [layout(item) for item in media.get('image_files', [])]
+    if layouts and any(item != layouts[0] for item in layouts):
+        raise PlanError('scene_layout', scene=choice.target.scene_index + 1)
+    if layouts:
+        outer.update(layouts[0])
+    return outer, [budget]
+
+
 def _groups(state, choices):
     groups, seen = {}, set()
     for choice in choices:
@@ -55,10 +74,18 @@ def _groups(state, choices):
         if key in seen or not choice.clips:
             raise PlanError('transform_invalid')
         seen.add(key)
-        _target_node(state,target)
+        if key[:2] in groups:
+            if choice.topics or groups[key[:2]][0].topics:
+                raise PlanError('transform_invalid')
+            _target_node(state, target)
         clips = choice.clips
+        if choice.topics:
+            if (len(clips) not in (2, 3)
+                    or len({(c.candidate.bucket, c.candidate.segment) for c in clips}) != len(clips)):
+                raise PlanError('transform_invalid')
+        elif len(clips) != (choice.slot_frames + 179) // 180:
+            raise PlanError('transform_invalid')
         if (choice.candidate != clips[0].candidate or choice.result_item_index != clips[0].result_item_index
-                or len(clips) != (choice.slot_frames + 179) // 180
                 or sum(c.slot_frames for c in clips) != choice.slot_frames
                 or max(c.slot_frames for c in clips)-min(c.slot_frames for c in clips) > 1
                 or any(c.slot_frames > math.floor(c.candidate.duration*30) for c in clips)):
@@ -71,9 +98,8 @@ def apply_sequences(state, choices, *, ephemeral=None):
     ephemeral = ephemeral or {}
     result = copy.deepcopy(state)
     for (si,lid), selected in _groups(state,choices).items():
-        scene,node,media,_ = _target_node(state,selected[0].target)
+        media, widths = _source(state, selected[0])
         files = media.get('image_files',[])
-        widths = slot_durations(node['type']['resolvedName'],media,_scene_frames(state,scene))
         by_index = {c.target.item_index or 0:c for c in selected}
         output = []
         bundled = len(files) > 1 or any(len(c.clips) > 1 for c in selected)
@@ -106,12 +132,11 @@ def validate_sequences(before, after, choices):
     try:
         left,right = copy.deepcopy(before),copy.deepcopy(after)
         for (si,lid), selected in _groups(before,choices).items():
-            scene,node,media,_ = _target_node(before,selected[0].target)
+            media, widths = _source(before, selected[0])
             new_scene = after['video']['scenes'][si]
             new = new_scene['rootShape']['layers'][lid]
             new_media = new['props']['media']
             files = media.get('image_files',[])
-            widths = slot_durations(node['type']['resolvedName'],media,_scene_frames(before,scene))
             bundled = len(files) > 1 or any(len(c.clips) > 1 for c in selected)
             kind = 'MediaLayer' if bundled else 'VideoLayer'
             if new['type']['resolvedName'] != kind:
@@ -155,7 +180,7 @@ def validate_sequences(before, after, choices):
                                                            for k,v in expected.items())):
                         raise PlanError('transform_invalid')
                     old = choice.target.reference
-                    if c.bucket == old.bucket and c.segment == (old.segment if old.kind == 'video' else old.filename):
+                    if not choice.topics and c.bucket == old.bucket and c.segment == (old.segment if old.kind == 'video' else old.filename):
                         raise PlanError('transform_invalid')
                     cursor += 1
                     expected_widths.append(clip.slot_frames)

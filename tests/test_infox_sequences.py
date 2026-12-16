@@ -15,11 +15,11 @@ def test_new_run_uses_new_policy_but_legacy_policy_still_decodes(tmp_path):
     from tests.test_infox_generation import prepared
     from backend.infox.plan_models import ReplacementPlan
     store,run = prepared(tmp_path)
-    assert run.snapshot.settings.replacement_search == '중국 대만 반도체'
-    assert run.replacement_plan.policy.reuse_policy == 'random_six_second_sequence'
+    assert run.snapshot.settings.replacement_search == ''
+    assert run.replacement_plan.policy.reuse_policy == 'scene_favorites_v1'
     legacy = ReplacementPlan.model_validate({'policy':{'search':'반도체','reuse_policy':'first_usable_reuse'}})
     assert legacy.policy.search == '반도체'
-    assert store.get(run.id).replacement_plan.policy.search == '중국 대만 반도체'
+    assert store.get(run.id).replacement_plan.policy.search == ''
 
 
 def sequence_source(frames):

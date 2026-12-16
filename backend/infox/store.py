@@ -13,7 +13,7 @@ from pydantic import ValidationError
 
 from .run_models import Receipt, RunError, RunRecord, Tracking, now
 from .asset_models import AssetAudit
-from .plan_models import PreservationChecks, ReplacementPlan, ReplacementChoice, SearchEvidence
+from .plan_models import PreservationChecks, ReplacementPlan, ReplacementChoice, SearchEvidence, plan_targets
 from .save_store import SaveStoreMixin
 from .editor import EditorStoreMixin
 
@@ -114,7 +114,7 @@ class RunStore(SaveStoreMixin, EditorStoreMixin):
                     or not record.tracking.draft.ready or record.tracking.task_status!='completed'):
                 raise RunError('audit_required')
             data.update(stage='selecting_favorites',replacement_plan={**record.replacement_plan.model_dump(),
-                'state':'selecting','error_code':None,'checks':PreservationChecks().model_dump(),
+                'state':'selecting','error_code':None,'error_scene':None,'checks':PreservationChecks().model_dump(),
                 'result_fingerprint':None,'checked_at':None})
         return self.get(run_id)
 
@@ -123,10 +123,11 @@ class RunStore(SaveStoreMixin, EditorStoreMixin):
         with self._edit(run_id, expected_version) as (record,data):
             if record.stage!='selecting_favorites' or record.replacement_plan.state not in ('selecting','selected'):
                 raise RunError('invalid_stage')
-            targets=tuple(item for item in record.asset_audit.items if item.verdict=='detected')
-            if not choices or tuple(choice.target for choice in choices)!=targets:
-                raise RunError('invalid_selection')
             previous=record.replacement_plan
+            targets = plan_targets(previous.policy, record.asset_audit, len(record.snapshot.scenes))
+            if (not choices or tuple(choice.target for choice in choices) != targets
+                    or any(bool(choice.topics) != previous.policy.by_scene for choice in choices)):
+                raise RunError('invalid_selection')
             if previous.selections and (previous.selections!=choices or previous.source_fingerprint!=source_fingerprint
                                         or previous.source_version!=source_version):
                 raise RunError('selection_conflict')

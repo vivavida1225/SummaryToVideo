@@ -9,7 +9,7 @@ from urllib.parse import urlsplit, urlunsplit
 from .assets import audit_assets
 from .errors import InfoXError
 from .favorites import collect_favorites, choose_favorite
-from .plan_models import PlanError
+from .plan_models import PlanError, plan_targets
 from .replacement import apply_replacements, make_choices, state_fingerprint, validate_replacements, _ephemeral
 from .run_models import RunError
 from .sequences import choice_clips
@@ -140,8 +140,10 @@ async def save_plan(store, client, r):
                              verified_replacements=r.favorite_replacements, policy=r.asset_audit.policy)
         if fresh.state != 'completed' or fresh.items != r.asset_audit.items or fresh.blocking_issues:
             raise PlanError('source_changed')
+        targets = () if p.policy.by_scene and not r.snapshot.settings.auto_replace else plan_targets(
+            p.policy, fresh, len(r.snapshot.scenes))
         if p.state == 'not_needed':
-            if p.selections or fresh.counts()['detected'] or not validate_replacements(state, state, ()).ready:
+            if p.selections or targets or not validate_replacements(state, state, ()).ready:
                 raise PlanError('source_changed')
             return store.finish_save(r.id, verified_version=state['updated_at'], fingerprint=state_fingerprint(state),
                                      expected_version=r.version)
@@ -150,7 +152,8 @@ async def save_plan(store, client, r):
         for candidate in {clip.candidate.key(): clip.candidate for choice in p.selections
                           for clip in choice_clips(choice)}.values():
             await choose_favorite(client, favorites, frozen=candidate, policy=p.policy)
-        if tuple(c.target for c in p.selections) != tuple(item for item in fresh.items if item.verdict == 'detected'):
+        if (tuple(c.target for c in p.selections) != targets
+                or any(bool(c.topics) != p.policy.by_scene for c in p.selections)):
             raise PlanError('source_changed')
         if not any(c.clips for c in p.selections) and make_choices(state, fresh, p.selections[0].candidate) != p.selections:
             raise PlanError('source_changed')

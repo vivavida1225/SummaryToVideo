@@ -58,15 +58,17 @@ class RunService:
                   for i, line in enumerate(re.split(r'\r\n|\r|\n', text), 1) if line.strip()]
         scenes = [s.model_copy(update={'scene_index': i}) for i, s in enumerate(scenes)]
         timestamp = now()
+        policy = SelectionPolicy(search='', reuse_policy='scene_favorites_v1', max_probes=100)
+        settings = request.settings.model_copy(update={'replacement_search': policy.search})
         snapshot = Snapshot(job_id=job_id, revision=request.revision, text=text, text_sha256=text_hash(text),
-            scenes=tuple(scenes), settings=request.settings, confirmed_at=timestamp,
+            scenes=tuple(scenes), settings=settings, confirmed_at=timestamp,
             review_confirmed=request.review_confirmed, generation_state=job['state'],
             validation_issues=tuple(job.get('validation_issues', [])), warnings=tuple(job.get('warnings', [])))
         key = _digest({'job_id': job_id, 'revision': request.revision, 'text_sha256': snapshot.text_sha256,
-                       'settings': request.settings.model_dump(mode='json')})
+                       'placement': policy.reuse_policy,
+                       'settings': snapshot.settings.model_dump(mode='json')})
         record = RunRecord(id=uuid4().hex, created_at=timestamp, updated_at=timestamp, snapshot=snapshot,
-            replacement_plan=ReplacementPlan(policy=SelectionPolicy(search=request.settings.replacement_search,
-                reuse_policy='random_six_second_sequence')))
+            replacement_plan=ReplacementPlan(policy=policy))
         # Synchronous validation + transaction: local async edit requests cannot interleave here.
         return self.store.create(record, snapshot_key=key, intent_id=request.intent_id,
                                  digest=digest, new_run=request.new_run)

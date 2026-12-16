@@ -331,10 +331,10 @@ class InfoXClient:
 
     async def search_favorites(self, *, search: str = '반도체', source: str = 'video',
                                skip: int = 0, limit: int = 50, date_from: str | None = None) -> dict:
-        if (source not in ('video', 'uservideo') or not isinstance(search, str) or not search.strip()
+        if (source not in ('video', 'uservideo') or not isinstance(search, str) or (search != '' and not search.strip())
                 or type(skip) is not int or skip < 0 or type(limit) is not int or not 1 <= limit <= 50):
             raise InfoXError('configuration_error')
-        body = {'skip': skip, 'limit': limit, 'search': search, 'include_politics': False,
+        body = {'skip': skip, 'limit': limit, 'search': search, 'include_politics': search == '',
                 'sort_by': 'relevance', 'search_mode': 'relevance', 'favorites_only': True}
         if date_from is not None:
             try:

@@ -2,17 +2,19 @@
 import { computed } from 'vue'
 import type { InfoXReplacementPlan } from '../types'
 
-const props = defineProps<{ plan: InfoXReplacementPlan; saveStarted?: boolean }>()
+const props = defineProps<{ plan: InfoXReplacementPlan; saveStarted?: boolean; saved?: boolean }>()
 const allClips = computed(() => props.plan.selections.flatMap(x => x.clips?.length ? x.clips.map(c => c.candidate) : [x.candidate]))
 const uniqueSegments = computed(() => new Set(allClips.value.map(c => `${c.bucket}:${c.segment}`)).size)
 const search = computed(() => props.plan.policy?.search ?? props.plan.search_evidence?.search ?? '반도체')
 const verified = computed(() => ['scope_preserved', 'normal_assets_preserved', 'layout_preserved',
   'timing_preserved', 'references_consistent', 'old_active_references_removed'].every(key => props.plan.checks?.[key] === true))
 const errors: Record<string, string> = {
-  audit_required: '기업 에셋 검사를 완료한 뒤 계획을 만들 수 있습니다.',
+  audit_required: '에셋 검사를 완료한 뒤 계획을 만들 수 있습니다.',
+  scene_layout: '자동 배치 레이어와 화면 배치를 확인하세요.',
+  scene_candidates: '장면 길이를 채울 서로 다른 주제별·범용 영상이 부족합니다.',
   source_changed: '서버 버전 또는 배정 에셋이 달라졌습니다. 다시 검사한 뒤 기존 선택을 확인하세요.',
   draft_changed: '서버 영상의 장면·음성·자막 준비 조건을 확인하지 못해 계획을 보류했습니다.',
-  candidates_empty: '지정한 검색어의 즐겨찾기 검색 결과가 없습니다.',
+  candidates_empty: '사용할 즐겨찾기가 없습니다.',
   no_usable_candidate: '기술적으로 사용할 수 있는 즐겨찾기 구간을 찾지 못했습니다.',
   pagination_invalid: '검색 페이지가 일관되지 않아 전체 결과를 확인하지 못했습니다.',
   pagination_limit: '설정한 최대 페이지 수를 넘어 후보 선택을 보류했습니다.',
@@ -28,7 +30,30 @@ const errors: Record<string, string> = {
 </script>
 
 <template>
-  <section v-if="plan.state !== 'not_started'" class="infox-asset-audit" aria-label="즐겨찾기 교체 계획">
+  <section v-if="plan.policy?.reuse_policy === 'scene_favorites_v1'" aria-label="장면별 즐겨찾기 배치" class="scene-plan">
+    <p v-if="plan.state === 'selecting' || plan.state === 'selected'">후보 선택과 로컬 변환을 확인하는 중…</p>
+    <p v-if="plan.state === 'ready' && verified && !saveStarted && !saved">배치안 검증 완료 · 저장 전</p>
+    <p v-if="plan.error_code" class="inline-error">
+      {{ plan.error_scene ? plan.error_scene + '장면 · ' : '' }}{{ errors[plan.error_code] ?? '배치안을 확인하세요.' }}
+    </p>
+    <p v-if="plan.state === 'not_needed'">1장면 기존 화면 유지</p>
+    <template v-if="plan.selections.length">
+      <h5>{{ saved ? '저장된 자동 배치안' : '즐겨찾기 배치안' }}</h5>
+      <p>즐겨찾기 {{ plan.search_evidence?.total }}개 · {{ plan.selections.length }}개 장면 · 영상 {{ allClips.length }}개 배치</p>
+      <div class="scene-row"><strong>1장면</strong><span>기존 화면 유지</span></div>
+      <div v-for="choice in plan.selections" :key="choice.target.scene_index" class="scene-row">
+        <strong>{{ choice.target.scene_index + 1 }}장면</strong>
+        <div>
+          <strong>{{ choice.topics?.join(' · ') }}</strong>
+          <div v-for="clip in choice.clips" :key="clip.candidate.id" class="scene-clip">
+            <span :title="clip.candidate.title">{{ clip.visual || clip.candidate.title }} <small>{{ clip.reason }}</small></span>
+            <span>{{ Number((clip.slot_frames / 30).toFixed(2)) }}초</span>
+          </div>
+        </div>
+      </div>
+    </template>
+  </section>
+  <section v-else-if="plan.state !== 'not_started'" class="infox-asset-audit" aria-label="즐겨찾기 교체 계획">
     <h4>즐겨찾기 교체 계획</h4>
     <p v-if="['selecting', 'selected'].includes(plan.state)">후보 선택과 로컬 변환을 확인하는 중…</p>
     <p v-if="plan.state === 'ready' && verified && !saveStarted">교체 계획 검증 완료 · 서버에는 저장하지 않았습니다.</p>
@@ -69,3 +94,15 @@ const errors: Record<string, string> = {
     </template>
   </section>
 </template>
+
+<style scoped>
+.scene-plan:empty { display: none; }
+.scene-row { display: grid; grid-template-columns: 4rem minmax(0, 1fr); padding: .75rem 0; border-top: 1px solid #dbe3ec; }
+.scene-clip { display: flex; justify-content: space-between; gap: .65rem; margin-top: .4rem; overflow-wrap: anywhere; }
+.scene-clip small { display: inline-block; color: #526581; margin-left: .25rem; }
+@media (max-width: 640px) {
+  .scene-clip small { display: block; margin-left: 0; }
+  .scene-row { grid-template-columns: 3.5rem minmax(0, 1fr); }
+}
+.scene-clip span:last-child { white-space: nowrap; font-variant-numeric: tabular-nums; }
+</style>
