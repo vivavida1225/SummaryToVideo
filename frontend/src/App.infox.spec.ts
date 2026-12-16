@@ -320,7 +320,11 @@ describe('InfoX 단계형 화면', { timeout: 15000 }, () => {
     expect(screen.getByText('삼성전자 · tags[0]')).not.toBeVisible()
     await fireEvent.click(screen.getByText('장면별 검사·교체 근거'))
     expect(screen.getByText('삼성전자 · tags[0]')).toBeVisible()
-    expect(screen.getByRole('button', { name: '새 회차 렌더·업로드 준비' })).toBeVisible()
+    const republish = screen.getByRole('button', { name: '영상 수정 후 다시 게시' })
+    const help = '③ 단계로 돌아갑니다. InfoX에서 수정·저장한 뒤 다시 게시할 수 있습니다.'
+    expect(republish).toBeVisible()
+    expect(screen.getByText(help)).toBeVisible()
+    expect(republish).toHaveAccessibleDescription(help)
   })
 
   it('편집 단계의 주요 버튼은 오른쪽 상태 영역에 하나만 있고 게시를 한 번만 요청한다', async () => {

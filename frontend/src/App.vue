@@ -984,7 +984,7 @@ const infoxNext = computed(() => {
   if (step.key === 'publish') {
     if (!record || publishing.preparing.value) return 'InfoX에서 에셋·장면·자막·음성을 검토하고 필요한 항목을 교체해 저장한 뒤, 검토 완료를 확인하고 게시하세요.'
     if (step.status === 'active') return '렌더와 업로드를 자동으로 진행합니다. 실행 중에는 편집을 계속하지 마세요.'
-    return '원인을 확인한 뒤 필요하면 새 회차 렌더·업로드를 준비하세요.'
+    return '원인을 확인한 뒤 필요하면 영상을 수정하고 다시 게시하세요.'
   }
   if (record?.stage === 'clipboard_failed') return '업로드와 링크는 확인되었습니다. 링크 복사만 다시 시도하세요.'
   return '검증된 영상 링크를 확인하세요.'
@@ -1373,7 +1373,7 @@ const infoxEditorStatusVisible = computed(() => !!editorAttempt.value || !!edito
                   <InfoXDownloads v-if="publishing.record.value && infoxStep.complete.status === 'waiting'" :key="publishing.record.value.id"
                     :publication-id="publishing.record.value.id" :uploaded-verified="publishing.record.value.uploaded_verified" />
                   <div v-if="['failed', 'needs_attention'].includes(publishing.record.value?.stage ?? '') && !publishing.preparing.value" class="infox-actions">
-                    <button type="button" class="ghost-button" :disabled="!publishing.canPrepare.value || !infoxEditorReady" @click="publishing.prepareNew()">새 회차 렌더·업로드 준비</button>
+                    <button type="button" class="ghost-button" :disabled="!publishing.canPrepare.value || !infoxEditorReady" @click="publishing.prepareNew()">영상 수정 후 다시 게시</button>
                   </div>
                 </template>
               </InfoXStep>
@@ -1391,9 +1391,13 @@ const infoxEditorStatusVisible = computed(() => !!editorAttempt.value || !!edito
                   <p v-else-if="publishing.record.value.work_pc_link_transfer === 'needs_attention'" class="inline-error">업무 PC 링크 전송 상태를 확인하지 못했습니다. 자료전송 프로그램에서 확인하세요.</p>
                   <InfoXDownloads v-if="infoxStep.complete.status !== 'waiting'" :key="publishing.record.value.id"
                     :publication-id="publishing.record.value.id" :uploaded-verified="publishing.record.value.uploaded_verified" />
-                  <div v-if="!publishing.preparing.value" class="infox-actions">
-                    <button type="button" class="ghost-button" :disabled="!publishing.canPrepare.value || !infoxEditorReady" @click="publishing.prepareNew()">새 회차 렌더·업로드 준비</button>
-                  </div>
+                  <template v-if="!publishing.preparing.value">
+                    <div class="infox-actions">
+                      <button type="button" class="ghost-button" aria-describedby="infox-republish-help"
+                        :disabled="!publishing.canPrepare.value || !infoxEditorReady" @click="publishing.prepareNew()">영상 수정 후 다시 게시</button>
+                    </div>
+                    <p id="infox-republish-help">③ 단계로 돌아갑니다. InfoX에서 수정·저장한 뒤 다시 게시할 수 있습니다.</p>
+                  </template>
                 </template>
               </InfoXStep>
             </div>

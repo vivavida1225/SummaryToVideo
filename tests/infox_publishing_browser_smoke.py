@@ -205,7 +205,8 @@ def scenario(playwright, root, mode):
                             while not gate.is_set(): await asyncio.sleep(.02)
                         return await read(video_id)
                     fake.render_logs=second_gated
-                page.get_by_role('button',name='새 회차 렌더·업로드 준비',exact=True).click()
+                expect(page.get_by_text('③ 단계로 돌아갑니다. InfoX에서 수정·저장한 뒤 다시 게시할 수 있습니다.',exact=True)).to_be_visible()
+                page.get_by_role('button',name='영상 수정 후 다시 게시',exact=True).click()
                 expect(confirmation).not_to_be_checked()
                 expect(confirmation).to_be_enabled()
                 confirmation.check()
@@ -214,7 +215,7 @@ def scenario(playwright, root, mode):
                 panel.get_by_label('게시 기준일').fill('2026-11-03')
                 if mode=='rerender_duplicate':
                     other=context.new_page();other.goto(url,wait_until='networkidle')
-                    other.get_by_role('button',name='새 회차 렌더·업로드 준비',exact=True).click()
+                    other.get_by_role('button',name='영상 수정 후 다시 게시',exact=True).click()
                     other.get_by_role('checkbox',name='InfoX에서 검토·수정 후 저장했으며, 현재 영상으로 게시합니다').check()
                     other_button=other.get_by_role('button',name='편집 완료 · 렌더 및 유튜브 업로드',exact=True)
                     expect(other_button).to_be_enabled()
