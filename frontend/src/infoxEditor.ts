@@ -2,9 +2,12 @@ import { computed, ref } from 'vue'
 import type { EditorAttempt, InfoXRun } from './types'
 import type { api } from './api'
 
+const infoxOrigin = 'https://infox2.infomaxai.com'
+const infoxHomeUrl = `${infoxOrigin}/studio/home`
+
 export function editorUrl(run: InfoXRun): string | null {
   return run.video_id && /^[A-Za-z0-9_-]{1,128}$/.test(run.video_id)
-    ? `https://infox2.infomaxai.com/studio/library/videos/${run.video_id}?chatboxView=script` : null
+    ? `${infoxOrigin}/studio/library/videos/${run.video_id}?chatboxView=script` : null
 }
 export function editorEligible(run: InfoXRun): boolean {
   if (run.can_open_editor !== undefined) return run.can_open_editor
@@ -18,7 +21,7 @@ export function manualReviewAvailable(run: InfoXRun): boolean {
 
 type Port = Pick<typeof api, 'latestEditor' | 'claimEditor' | 'updateEditor'>
 const labels: Record<string, string> = {
-  waiting: '대기 탭 확보 · 서버 검증이 끝나기 전에는 편집기로 이동하지 않습니다.',
+  waiting: '대기 탭 확보 · InfoX 로그인이 필요하면 열린 탭에서 진행하세요. 서버 검증이 끝나면 프로젝트로 이동합니다.',
   navigate_intent: '브라우저 이동 의도를 기록했습니다. 이동 요청 결과를 기다립니다.',
   blocked: '팝업이 차단되었습니다. 팝업을 허용한 뒤 편집기 다시 열기를 누르세요.',
   closed: '대기 탭이 닫혔습니다. 검증 완료 뒤 편집기 다시 열기를 누르세요.',
@@ -81,7 +84,6 @@ export class EditorNavigation {
   private openWaiting(): Window | null {
     const tab = this.open()
     if (tab) {
-      tab.opener = null
       tab.document.title = 'InfoX 검증 대기'
       tab.document.body.textContent = 'InfoX 서버 검증 대기 중입니다. 검증 완료 뒤 같은 실행의 편집기로 이동합니다. 이 탭을 닫으면 원래 앱에서 다시 열 수 있습니다.'
     }
@@ -101,11 +103,19 @@ export class EditorNavigation {
       this.reserved = undefined
       // A reserved tab closed meanwhile is reported as closed by checkClosed().
       tab = reserved !== undefined ? reserved : this.openWaiting()
+      if (tab && !tab.closed && mode === 'manual') tab.opener = null
       const result = await this.port.claimEditor(id, { attempt_id: attemptId, mode, tab_state: tab ? 'created' : 'blocked' })
       if (epoch !== this.epoch) { tab?.close(); return }
       this.attempt.value = result.attempt
       if (!result.claimed) { tab?.close(); this.restored.value = true; return }
-      if (tab) { this.tab = tab; this.owner = attemptId; this.runId = id }
+      if (tab) {
+        this.tab = tab; this.owner = attemptId; this.runId = id
+        if (mode === 'automatic' && !tab.closed) {
+          // Keep the opener relationship so this tab can be moved again after loading InfoX.
+          try { tab.location.href = infoxHomeUrl }
+          catch { /* A failed studio warm-up leaves the direct editor navigation available. */ }
+        }
+      }
     } catch {
       tab?.close()
       if (epoch === this.epoch) this.error.value = labels.unknown!
@@ -139,7 +149,8 @@ export class EditorNavigation {
     if (this.tab?.closed) {
       await this.checkClosed(); return
     }
-    if (!editorEligible(run)) return
+    const eligible = attempt.mode === 'automatic' ? run.can_auto_open_editor ?? editorEligible(run) : editorEligible(run)
+    if (!eligible) return
     this.navigating.value = true
     // Consume local ownership BEFORE any await. No poll or rerender can replay.
     this.owner = null

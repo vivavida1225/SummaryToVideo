@@ -55,7 +55,7 @@ def scenario(playwright, root, mode):
             assert server.started
             browser = playwright.chromium.launch(channel='msedge', headless=True)
             context = browser.new_context(viewport={'width': 1440, 'height': 1000})
-            editor_requests, unexpected, errors = [], [], []
+            studio_requests, editor_requests, unexpected, errors = [], [], [], []
             lost_ack = False
             def route(request_route):
                 nonlocal lost_ack
@@ -66,9 +66,15 @@ def scenario(playwright, root, mode):
                         # Local server committed the intent, but its response is lost.
                         request_route.fetch(); lost_ack = True; request_route.abort()
                     else: request_route.continue_()
+                elif request.url == 'https://infox2.infomaxai.com/studio/home':
+                    studio_requests.append(request.url)
+                    request_route.fulfill(status=200, content_type='text/html', body='<h1>Controlled studio</h1>',
+                                          headers={'Set-Cookie': 'studio_session=mock; Path=/; Secure; HttpOnly'})
                 elif request.url == 'https://infox2.infomaxai.com/studio/library/videos/video-1?chatboxView=script':
                     editor_requests.append(request.url)
-                    request_route.fulfill(status=200, content_type='text/html', body='<h1>Controlled editor: login required</h1>')
+                    signed_in = 'studio_session=mock' in request.all_headers().get('cookie', '')
+                    heading = 'Controlled editor: signed in' if signed_in else 'Controlled editor: login required'
+                    request_route.fulfill(status=200, content_type='text/html', body=f'<h1>{heading}</h1>')
                 else:
                     unexpected.append(request.url); request_route.abort()
             context.route('**/*', route)
@@ -79,6 +85,7 @@ def scenario(playwright, root, mode):
             # A restored confirmation never starts by itself; the user continues explicitly.
             start = page.get_by_role('button', name='확정본으로 제작 계속', exact=True)
             expect(start).to_be_enabled()
+            assert not context.cookies('https://infox2.infomaxai.com')
             if mode == 'blocked':
                 page.evaluate('window.open = () => null')
                 start.click()
@@ -92,12 +99,13 @@ def scenario(playwright, root, mode):
                         const tab = nativeOpen(...args);
                         return tab && {get closed(){return tab.closed}, set opener(v){tab.opener=v},
                           get document(){return tab.document}, close(){tab.close()},
-                          location:{replace(){throw new Error('controlled navigation failure')}}};
+                          location:{set href(url){tab.location.href=url},
+                            replace(){throw new Error('controlled navigation failure')}}};
                       };
                     }""")
                 with page.expect_popup() as pending: start.click()
                 waiting = pending.value
-                expect(waiting.get_by_text('InfoX 서버 검증 대기 중입니다.', exact=False)).to_be_visible()
+                expect(waiting.get_by_role('heading', name='Controlled studio')).to_be_visible()
                 page.bring_to_front()
                 expect(page.get_by_text('대기 탭 확보', exact=False)).to_be_visible()
                 assert not editor_requests
@@ -129,16 +137,17 @@ def scenario(playwright, root, mode):
                     assert not second['claimed']; other.close()
             gate.set()
             def verified_unchanged(timeout=5000):
-                expect(page.get_by_role('region', name='자동 제작', exact=True)).to_have_attribute('data-status', 'done', timeout=timeout)
+                expect(page.get_by_role('region', name='자동 제작·검사', exact=True)).to_have_attribute('data-status', 'done', timeout=timeout)
                 # The finished production step is folded; expand it to read the save record.
-                toggle = page.get_by_role('button', name='펼치기 자동 제작', exact=True)
+                toggle = page.get_by_role('button', name='펼치기 자동 제작·검사', exact=True)
                 if toggle.count(): toggle.click()
                 expect(page.get_by_text('무변경 재조회 검증 완료 · 서버 저장 없음', exact=True)).to_be_visible()
             verified_unchanged(20000)
             automatic = mode in ('duplicate', 'normal', 'backend_restart')
             if automatic:
-                expect(waiting.get_by_role('heading', name='Controlled editor: login required')).to_be_visible()
+                expect(waiting.get_by_role('heading', name='Controlled editor: signed in')).to_be_visible()
                 page.bring_to_front()
+                expect(page.get_by_role('checkbox', name='InfoX에서 검토·수정 후 저장했으며, 현재 영상으로 게시합니다')).to_be_disabled()
                 expect(page.get_by_text('브라우저에 편집 URL 이동을 요청했습니다.', exact=False)).to_be_visible()
                 assert len(editor_requests) == 1
                 page.get_by_role('button', name='로그인 필요 상태 기록', exact=True).click()
@@ -155,8 +164,8 @@ def scenario(playwright, root, mode):
             page.wait_for_timeout(1200)
             assert len(editor_requests) == (1 if automatic else 0)
             with page.expect_popup() as reopened:
-                page.get_by_role('button', name='편집기 다시 열기', exact=True).click()
-            expect(reopened.value.get_by_role('heading', name='Controlled editor: login required')).to_be_visible()
+                page.get_by_role('button', name='InfoX에서 검토·수정', exact=True).click()
+            expect(reopened.value.get_by_role('heading', name='Controlled editor:', exact=False)).to_be_visible()
             page.bring_to_front()
             try:
                 expect(page.get_by_text('브라우저에 편집 URL 이동을 요청했습니다.', exact=False)).to_be_visible(timeout=10000)
@@ -175,6 +184,7 @@ def scenario(playwright, root, mode):
                 if mode == 'normal': page.screenshot(path=str(root / f'.runtime/infox-phase7-{width}.png'), full_page=True)
             final = store.get(r.id)
             assert final.asset_save.state == 'unchanged_verified' and final.snapshot == r.snapshot
+            assert len(studio_requests) == (0 if mode == 'blocked' else 1)
             assert fake.calls == ['project','generation'] and not unexpected and not errors
             browser.close()
             return {'scenario':mode,'passed':True,'editor_requests':count,'remote_writes':0}

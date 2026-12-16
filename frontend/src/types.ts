@@ -95,6 +95,7 @@ export interface InfoXRun {
   manual_review_started_at?: string | null
   can_enter_manual_review?: boolean
   can_open_editor?: boolean
+  can_auto_open_editor?: boolean
   can_prepare_publication?: boolean
   review_blocked_reason?: string | null
   asset_audit?: InfoXAssetAudit
@@ -164,7 +165,7 @@ export interface PublicationRecord {
   clipboard_state: string
 }
 export interface DownloadItem {
-  kind: 'script' | 'source' | 'video'
+  kind: 'script' | 'source' | 'video' | 'video_zip'
   filename: string
   state: 'pending' | 'downloading' | 'completed' | 'failed'
   path: string | null
@@ -179,6 +180,7 @@ export interface DownloadRecord {
   automatic: boolean
   state: 'queued' | 'pending' | 'running' | 'completed' | 'partial' | 'failed' | 'needs_attention'
   items: DownloadItem[]
+  work_pc_transfer?: 'waiting_for_files' | 'requesting' | 'requested' | 'unavailable' | 'needs_attention' | null
   error_code: string | null
 }
 export interface PublishInput { intent_id: string; market_date: string; review_confirmed?: boolean; reviewed_remote_updated_at?: string }

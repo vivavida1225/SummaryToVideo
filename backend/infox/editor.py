@@ -87,10 +87,14 @@ class EditorStoreMixin:
                 raise RunError('record_conflict')
             state, previous = update.state, attempt['state']
             if state == 'navigate_intent':
-                from .review import publication_active
+                from .review import publication_active, review_capabilities
                 if publication_active(conn, r.video_id):
                     raise RunError('publication_active')
-                if not editor_ready(r):
+                if attempt['mode'] == 'automatic':
+                    ready = review_capabilities(r)['can_auto_open_editor']
+                else:
+                    ready = editor_ready(r)
+                if not ready:
                     raise RunError('editor_not_ready')
                 if previous != 'waiting' or attempt['tab_state'] != 'created':
                     raise RunError('invalid_stage')

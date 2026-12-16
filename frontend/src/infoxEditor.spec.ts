@@ -7,9 +7,9 @@ const run = { id: 'a'.repeat(32), video_id: 'video-1', stage: 'ready_for_editor'
 function setup(blocked = false) {
   let version = 0
   const tab = { closed: false, opener: {}, document: { title: '', body: { textContent: '' } },
-    location: { replace: vi.fn() }, close: vi.fn() }
+    location: { href: 'about:blank', replace: vi.fn() }, close: vi.fn() }
   const port = { claimEditor: vi.fn(async (id, body) => ({ claimed: true, attempt: {
-    id: body.attempt_id, run_id: id, version: 0, state: blocked ? 'blocked' : 'waiting', editor_status: 'unconfirmed',
+    id: body.attempt_id, run_id: id, mode: body.mode, version: 0, state: blocked ? 'blocked' : 'waiting', editor_status: 'unconfirmed',
   } })), updateEditor: vi.fn(async (id, attempt, body) => ({ id: attempt, run_id: id,
     version: ++version, state: body.state, video_id: run.video_id, editor_url: editorUrl(run), editor_status: 'unconfirmed' })),
     latestEditor: vi.fn(async () => ({ attempt: null })) }
@@ -30,9 +30,11 @@ describe('verified editor navigation', () => {
     const claim = nav.begin(run.id, 'automatic')
     expect(open).toHaveBeenCalledTimes(1)
     await claim
-    await nav.advance({ ...run, asset_save: { state: 'verifying', receipt_state: 'not_sent' } })
+    expect(tab.location.href).toBe('https://infox2.infomaxai.com/studio/home')
+    await nav.advance({ ...run, can_open_editor: false, can_auto_open_editor: false })
     expect(tab.location.replace).not.toHaveBeenCalled()
-    await Promise.all([nav.advance(run), nav.advance(run)])
+    const verified = { ...run, can_open_editor: false, can_auto_open_editor: true }
+    await Promise.all([nav.advance(verified), nav.advance(verified)])
     await nav.advance(run)
     expect(tab.location.replace).toHaveBeenCalledExactlyOnceWith(editorUrl(run))
     expect(port.updateEditor.mock.calls.map(call => call[2].state)).toEqual(['navigate_intent', 'navigation_requested'])
@@ -58,8 +60,11 @@ describe('verified editor navigation', () => {
     await nav.advance(run)
     expect(nav.attempt.value?.state).toBe('closed'); expect(tab.location.replace).not.toHaveBeenCalled()
     tab.closed = false
+    tab.location.href = 'about:blank'
     await nav.begin(run.id, 'manual'); await nav.advance(run)
     expect(open).toHaveBeenCalledTimes(2); expect(tab.location.replace).toHaveBeenCalledTimes(1)
+    expect(tab.location.href).toBe('about:blank')
+    expect(tab.opener).toBeNull()
   })
   it('rejects another owner and closes only the unused waiting tab', async () => {
     const { nav, tab, port } = setup()

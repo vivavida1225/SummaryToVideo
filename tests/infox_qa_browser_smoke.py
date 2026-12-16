@@ -28,12 +28,13 @@ def main():
     layout.SCENARIOS['qa_after_render'] = {'publication':pub,'history':[pub]}
 
     def downloads(publication_id, day):
-        return [{'id':'auto-three','publication_id':publication_id,'kind':'all','automatic':True,
+        errors = {'video': 'timeout', 'video_zip': 'video_archive_source_unavailable'}
+        return [{'id':'auto-download','publication_id':publication_id,'kind':'all','automatic':True,
             'state':'partial','error_code':None,'items':[
-                {'kind':kind,'filename':f'{day}_{name}','state':'failed' if kind=='video' else 'completed',
-                 'path':None if kind=='video' else f'C:/Users/user/Downloads/{day}_{name}',
-                 'size':None if kind=='video' else 1000,'sha256':None,'error_code':'timeout' if kind=='video' else None}
-                for kind,name in (('script','대본.txt'),('source','원본데이터.txt'),('video','영상시황.mp4'))]}]
+                {'kind':kind,'filename':f'{day}_{name}','state':'failed' if kind in errors else 'completed',
+                 'path':None if kind in errors else f'C:/Users/user/Downloads/{day}_{name}',
+                 'size':None if kind in errors else 1000,'sha256':None,'error_code':errors.get(kind)}
+                for kind,name in (('script','대본.txt'),('source','원본데이터.txt'),('video','영상시황.mp4'),('video_zip','영상시황.zip'))]}]
     layout.downloads = downloads
     server,url = layout.serve(root/'frontend/dist')
     problems = []
@@ -50,9 +51,10 @@ def main():
                 expect(downloads_panel).to_have_count(1)
                 expect(downloads_panel.get_by_text('렌더 완료 대본·원본·영상 자동 다운로드',exact=True)).to_be_visible()
                 expect(downloads_panel.get_by_text('일부 다운로드 완료',exact=True)).to_be_visible()
+                expect(downloads_panel.get_by_text('261109_영상시황.zip · 저장 실패', exact=True)).to_be_visible()
                 expect(downloads_panel.get_by_role('button',name='실패 파일 다시 다운로드',exact=True)).to_be_enabled()
-                expect(page.get_by_role('button',name='대본·원본·영상 3개 파일 다운로드',exact=True)).to_have_count(0)
-                page.get_by_role('button',name='펼치기 자동 제작',exact=True).click()
+                expect(page.get_by_role('button',name='대본·원본·영상(MP4·ZIP) 다운로드',exact=True)).to_have_count(0)
+                page.get_by_role('button',name='펼치기 자동 제작·검사',exact=True).click()
                 page.get_by_text('장면별 검사·교체 근거',exact=True).click()
                 expect(page.get_by_text('후보 부족 · 사용 가능 2개를 순환 배치합니다.',exact=True).first).to_be_visible()
                 expect(page.get_by_text('대체 구간 14초 · 소재 원음 끔',exact=True).first).to_be_visible()
@@ -64,7 +66,7 @@ def main():
     finally:
         server.shutdown()
     assert not problems, problems
-    print('PASS: 1366/390/320px, multi-clip details, short pool notice, automatic 3-file partial results before upload, tooltips; mocked API only')
+    print('PASS: 1366/390/320px, multi-clip details, short pool notice, pre-upload partial results with ZIP, tooltips; mocked API only')
 
 
 if __name__ == '__main__':

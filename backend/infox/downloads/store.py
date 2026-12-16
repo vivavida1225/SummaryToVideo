@@ -45,7 +45,7 @@ class DownloadStore:
             return [self._decode(row) for row in conn.execute(
                 'SELECT record FROM infox_downloads WHERE publication_id=? ORDER BY rowid DESC', (publication_id,))]
 
-    def create(self, publication_id, intent_id, kind, *, automatic=False, retry_of=None):
+    def create(self, publication_id, intent_id, kind, *, automatic=False, retry_of=None, send_to_work_pc=False):
         intent_id = UUID(intent_id).hex
         digest = json.dumps([publication_id, kind, retry_of], separators=(',', ':'))
         with self.runs._transaction() as conn:
@@ -69,12 +69,14 @@ class DownloadStore:
                 record, created = existing, False
             else:
                 prefix = date.fromisoformat(pub.snapshot.market_date).strftime('%y%m%d')
-                kinds = ('script', 'source', 'video') if kind == 'all' else ('video',)
-                names = {'script':'대본.txt', 'source':'원본데이터.txt', 'video':'영상시황.mp4'}
+                video_files = ('video', 'video_zip')
+                kinds = ('script', 'source', *video_files) if kind == 'all' else video_files
+                names = {'script':'대본.txt', 'source':'원본데이터.txt', 'video':'영상시황.mp4', 'video_zip':'영상시황.zip'}
                 stamp = now()
                 record = DownloadRecord(id=uuid4().hex, publication_id=publication_id, kind=kind,
                     automatic=automatic, automatic_origin=origin, created_at=stamp, updated_at=stamp,
                     state='queued' if queued else 'pending',
+                    work_pc_transfer='waiting_for_files' if automatic and kind == 'all' and send_to_work_pc else None,
                     items=tuple(DownloadItem(kind=k, filename=f'{prefix}_{names[k]}') for k in kinds))
                 conn.execute('INSERT INTO infox_downloads VALUES (?,?,?,?,?)',
                     (record.id, publication_id, int(automatic), int(not queued), record.model_dump_json()))
@@ -85,11 +87,35 @@ class DownloadStore:
     def update(self, id, **changes):
         with self.runs._transaction() as conn:
             record = self._decode(conn.execute('SELECT record FROM infox_downloads WHERE id=?', (id,)).fetchone())
-            updated = DownloadRecord.model_validate({**record.model_dump(), **changes,
-                'version':record.version+1, 'updated_at':now()})
-            conn.execute('UPDATE infox_downloads SET active=?,record=? WHERE id=?',
-                (int(updated.state in ('pending','running')), updated.model_dump_json(), id))
-            return updated
+            return self._update(conn, record, **changes)
+
+    @staticmethod
+    def _update(conn, record, **changes):
+        updated = DownloadRecord.model_validate({**record.model_dump(), **changes,
+            'version':record.version+1, 'updated_at':now()})
+        conn.execute('UPDATE infox_downloads SET active=?,record=? WHERE id=?',
+            (int(updated.state in ('pending','running')), updated.model_dump_json(), record.id))
+        return updated
+
+    def claim_work_pc_transfer(self, publication_id):
+        with self.runs._transaction() as conn:
+            row = conn.execute(
+                'SELECT record FROM infox_downloads WHERE publication_id=? AND automatic=1',
+                (publication_id,)).fetchone()
+            if row is not None:
+                record = self._decode(row)
+                if record.work_pc_transfer == 'waiting_for_files':
+                    self._update(conn, record, work_pc_transfer='requesting')
+                    return record.id
+        return None
+
+    def recover_work_pc_transfers(self):
+        with self.runs._transaction() as conn:
+            rows = conn.execute(
+                "SELECT record FROM infox_downloads WHERE automatic=1 AND json_extract(record,'$.work_pc_transfer')='requesting'"
+            ).fetchall()
+            for row in rows:
+                self._update(conn, self._decode(row), work_pc_transfer='needs_attention')
 
     def activate_queued(self, id):
         """Atomically claim a waiting automatic operation across database owners."""

@@ -22,7 +22,7 @@ class DownloadInput(RetryInput):
 
 
 class DownloadItem(StrictModel):
-    kind: Literal['script', 'source', 'video']
+    kind: Literal['script', 'source', 'video', 'video_zip']
     filename: str
     state: Literal['pending', 'downloading', 'completed', 'failed'] = 'pending'
     path: str | None = None
@@ -41,5 +41,6 @@ class DownloadRecord(StrictModel):
     created_at: str
     updated_at: str
     items: tuple[DownloadItem, ...]
+    work_pc_transfer: Literal['waiting_for_files', 'requesting', 'requested', 'unavailable', 'needs_attention'] | None = None
     error_code: str | None = None
     version: int = Field(default=0, ge=0)

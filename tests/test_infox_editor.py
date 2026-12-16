@@ -51,6 +51,21 @@ def test_editor_navigation_requires_all_three_verification_gates(tmp_path, alter
         store.update_editor(r.id, attempt['id'], EditorUpdate(expected_version=0, state='navigate_intent'))
 
 
+def test_verified_automatic_run_can_open_editor_before_manual_review(tmp_path):
+    from backend.infox.editor import EditorClaim, EditorUpdate
+    from backend.infox.run_models import public_record
+
+    store, run = verified(tmp_path)
+    public = public_record(run)
+    assert run.review_mode == 'automatic'
+    assert public['can_auto_open_editor']
+    assert not public['can_open_editor'] and not public['can_prepare_publication']
+    attempt = store.claim_editor(run.id, EditorClaim(attempt_id='a'*32, mode='automatic', tab_state='created'))['attempt']
+    intended = store.update_editor(run.id, attempt['id'], EditorUpdate(expected_version=0, state='navigate_intent'))
+    assert intended['editor_url'] == public['editor_url']
+    assert store.get(run.id) == run
+
+
 def test_editor_api_guards_restore_and_explicit_reopen(tmp_path):
     from tests.infox_publishing_fakes import reviewed
     store, r = reviewed(tmp_path)

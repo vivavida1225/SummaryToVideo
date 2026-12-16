@@ -367,7 +367,7 @@ describe('InfoX 단계형 화면', { timeout: 15000 }, () => {
     expect(screen.getAllByRole('region', { name: '파일 다운로드', hidden: true })).toHaveLength(1)
     expect(screen.getByText('261109_영상시황.mp4 · 저장 실패')).toBeVisible()
     expect(screen.getByRole('button', { name: '실패 파일 다시 다운로드' })).toBeVisible()
-    expect(screen.getByRole('button', { name: '대본·원본·영상 3개 파일 다운로드' })).toBeVisible()
+    expect(screen.getByRole('button', { name: '대본·원본·영상(MP4·ZIP) 다운로드' })).toBeVisible()
     expect(posts).toHaveLength(0)
   })
 
@@ -379,6 +379,6 @@ describe('InfoX 단계형 화면', { timeout: 15000 }, () => {
     expect(await screen.findByText('렌더 완료 영상 자동 다운로드')).toBeVisible()
     expect(screen.getAllByRole('region', { name: '파일 다운로드', hidden: true })).toHaveLength(1)
     expect(screen.getByRole('region', { name: 'InfoX 수기 검토·수정·게시' })).toContainElement(screen.getByRole('region', { name: '파일 다운로드' }))
-    expect(screen.queryByRole('button', { name: '대본·원본·영상 3개 파일 다운로드' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '대본·원본·영상(MP4·ZIP) 다운로드' })).not.toBeInTheDocument()
   })
 })

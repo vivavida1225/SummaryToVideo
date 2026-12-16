@@ -6,6 +6,7 @@ import os
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from uuid import UUID, uuid4
+from zipfile import ZIP_DEFLATED, ZipFile
 
 
 def downloads_folder() -> Path:
@@ -52,6 +53,10 @@ class FileWriter:
         self.handle.write(data)
         self.size += len(data)
         self.digest.update(data)
+        return len(data)
+
+    def flush(self):
+        self.handle.flush()
 
     def finish(self):
         self.handle.flush()
@@ -82,6 +87,14 @@ class FileWriter:
 def write_text(folder: Path, filename: str, text: str) -> dict:
     with FileWriter(folder, filename) as writer:
         writer.write(text.encode('utf-8'))
+        return writer.finish()
+
+
+def write_video_archive(video_path: str) -> dict:
+    video = Path(video_path)
+    with FileWriter(video.parent, video.with_suffix('.zip').name) as writer:
+        with ZipFile(writer, 'w', compression=ZIP_DEFLATED, compresslevel=1) as archive:
+            archive.write(video, arcname=video.name)
         return writer.finish()
 
 

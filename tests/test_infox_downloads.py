@@ -98,14 +98,15 @@ class DownloadClient:
             return writer.finish()
 
 
-def make_manager(root,store,fake,folder):
+def make_manager(root,store,fake,folder, *, work_pc_sender=None):
     from backend.infox.downloads.manager import DownloadManager
     from backend.infox.downloads.store import DownloadStore
     class Jobs:
         def artifact(self,id,name):
             assert name == 'serialized.txt'
             return '직렬화 원문'
-    return DownloadManager(DownloadStore(store),Jobs(),lambda:fake,folder_provider=lambda:folder)
+    return DownloadManager(DownloadStore(store),Jobs(),lambda:fake,folder_provider=lambda:folder,
+                           work_pc_sender=work_pc_sender)
 
 
 async def wait_download(manager,record):
@@ -114,6 +115,7 @@ async def wait_download(manager,record):
 
 
 def test_all_separate_files_use_frozen_script_and_correct_render(tmp_path):
+    from zipfile import ZipFile
     store,pub=publication(tmp_path); folder=tmp_path/'downloads';folder.mkdir()
     fake=DownloadClient(); manager=make_manager(tmp_path,store,fake,folder)
     async def scenario():
@@ -122,8 +124,13 @@ def test_all_separate_files_use_frozen_script_and_correct_render(tmp_path):
         assert (await manager.start(pub.id,intent,'all')).id==record.id
         result=await wait_download(manager,record)
         assert result.state=='completed'
-        assert len(result.items)==3
-        assert {p.name for p in folder.iterdir()}=={'261104_대본.txt','261104_원본데이터.txt','261104_영상시황.mp4'}
+        assert len(result.items)==4
+        assert {p.name for p in folder.iterdir()}=={
+            '261104_대본.txt','261104_원본데이터.txt','261104_영상시황.mp4','261104_영상시황.zip'}
+        video = folder/'261104_영상시황.mp4'
+        with ZipFile(folder/'261104_영상시황.zip') as archive:
+            assert archive.namelist() == [video.name]
+            assert archive.read(video.name) == video.read_bytes()
         assert (folder/'261104_대본.txt').read_text(encoding='utf-8')==store.run_store.get(pub.run_id).snapshot.text
         assert (folder/'261104_원본데이터.txt').read_text(encoding='utf-8')=='직렬화 원문'
         assert fake.calls==[('infox','a.mp4','261104_영상시황.mp4')]
@@ -131,7 +138,9 @@ def test_all_separate_files_use_frozen_script_and_correct_render(tmp_path):
         assert 'secret' not in result.model_dump_json()
         again=await manager.start(pub.id,str(uuid4()),'all')
         await wait_download(manager,again)
-        assert len(list(folder.iterdir()))==6
+        assert len(list(folder.iterdir()))==8
+        with ZipFile(folder/'261104_영상시황 (1).zip') as archive:
+            assert archive.namelist() == ['261104_영상시황 (1).mp4']
         await manager.close()
     asyncio.run(scenario())
 
@@ -149,8 +158,108 @@ def test_partial_retry_preserves_success_and_recovers_missing_file(tmp_path):
         result=await wait_download(manager,retry)
         assert result.state=='completed'
         assert next(x for x in result.items if x.kind=='script').path==script.path
-        assert len(list(folder.iterdir()))==3
+        assert len(list(folder.iterdir()))==4
         await manager.close()
+    asyncio.run(scenario())
+
+
+def test_archive_failure_preserves_video_and_retry_only_rebuilds_zip(tmp_path, monkeypatch):
+    from zipfile import ZipFile
+    store, pub = publication(tmp_path, uploaded=False)
+    folder = tmp_path/'downloads'; folder.mkdir()
+    fake = DownloadClient()
+    manager = make_manager(tmp_path, store, fake, folder)
+
+    def disk_full(*args, **kwargs):
+        import errno
+        raise OSError(errno.ENOSPC, 'archive write failed')
+
+    async def scenario():
+        with monkeypatch.context() as patch:
+            patch.setattr(ZipFile, 'write', disk_full)
+            record = await wait_download(manager, await manager.automatic(pub.id))
+        assert record.state == 'partial'
+        assert record.items[-1].error_code == 'disk_full'
+        video = record.items[-2]
+        assert video.state == 'completed'
+        assert not list(folder.glob('*.zip')) and not list(folder.glob('*.part'))
+        result = await wait_download(manager, await manager.retry(record.id, str(uuid4())))
+        assert result.state == 'completed'
+        assert result.items[-2] == video and len(fake.calls) == 1
+        with ZipFile(result.items[-1].path) as archive:
+            assert archive.read(Path(video.path).name) == Path(video.path).read_bytes()
+        await manager.close()
+
+    asyncio.run(scenario())
+
+
+def test_work_pc_transfer_sends_only_the_three_ready_files_once(tmp_path):
+    from zipfile import ZipFile
+
+    store, pub = publication(tmp_path)
+    folder = tmp_path / 'downloads'
+    folder.mkdir()
+    fake = DownloadClient()
+    sent = []
+
+    async def send(paths):
+        sent.append(paths)
+        with ZipFile(paths[0]) as archive:
+            assert archive.testzip() is None
+        assert Path(paths[1]).read_text(encoding='utf-8') == '직렬화 원문'
+        assert Path(paths[2]).read_text(encoding='utf-8') == store.run_store.get(pub.run_id).snapshot.text
+        return 'requested'
+
+    manager = make_manager(tmp_path, store, fake, folder, work_pc_sender=send)
+
+    async def scenario():
+        manual = await wait_download(manager, await manager.start(pub.id, str(uuid4()), 'all'))
+        assert manual.work_pc_transfer is None and sent == []
+        fake.fail = True
+        original = await wait_download(manager, await manager.automatic(pub.id))
+        assert original.state == 'partial' and original.work_pc_transfer == 'waiting_for_files'
+        assert sent == []
+        fake.fail = False
+        completed = await wait_download(manager, await manager.retry(original.id, str(uuid4())))
+        files = {item.kind: item.path for item in completed.items}
+        assert sent == [(files['video_zip'], files['source'], files['script'])]
+        assert all('(1)' in Path(path).stem for path in sent[0])
+        assert manager.store.get(original.id).work_pc_transfer == 'requested'
+        await wait_download(manager, await manager.retry(completed.id, str(uuid4())))
+        assert len(sent) == 1
+        await manager.close()
+
+    asyncio.run(scenario())
+
+
+def test_interrupted_work_pc_request_keeps_the_download_and_is_not_replayed(tmp_path):
+    store, pub = publication(tmp_path, uploaded=False)
+    folder = tmp_path / 'downloads'
+    folder.mkdir()
+    fake = DownloadClient()
+    sent = []
+
+    async def scenario():
+        started = asyncio.Event()
+
+        async def send(paths):
+            sent.append(paths)
+            started.set()
+            await asyncio.Future()
+
+        manager = make_manager(tmp_path, store, fake, folder, work_pc_sender=send)
+        original = await manager.automatic(pub.id)
+        await asyncio.wait_for(started.wait(), timeout=5)
+        assert manager.store.get(original.id).work_pc_transfer == 'requesting'
+        await manager.close()
+        restored = make_manager(tmp_path, store, fake, folder, work_pc_sender=send)
+        await restored.recover()
+        record = restored.store.get(original.id)
+        assert record.state == 'completed' and record.work_pc_transfer == 'needs_attention'
+        retry = await asyncio.wait_for(wait_download(restored, await restored.retry(record.id, str(uuid4()))), timeout=5)
+        assert retry.state == 'completed' and len(sent) == 1
+        await restored.close()
+
     asyncio.run(scenario())
 
 
@@ -199,7 +308,7 @@ def test_automatic_all_before_upload_partial_retry_keeps_files_and_origin(tmp_pa
     fake=DownloadClient(fail=True);manager=make_manager(tmp_path,store,fake,folder)
     async def scenario():
         first=await manager.automatic(pub.id)
-        assert first.kind=='all' and len(first.items)==3
+        assert first.kind=='all' and len(first.items)==4
         result=await wait_download(manager,first)
         assert result.state=='partial'
         assert len(list(folder.iterdir()))==2
@@ -214,7 +323,7 @@ def test_automatic_all_before_upload_partial_retry_keeps_files_and_origin(tmp_pa
         assert retry.state=='partial'
         fake.fail=False
         final=await wait_download(manager,await manager.retry(retry.id,str(uuid4())))
-        assert final.state=='completed' and len(list(folder.iterdir()))==3
+        assert final.state=='completed' and len(list(folder.iterdir()))==4
         assert next(x for x in final.items if x.kind=='script').path==script.path
         assert store.get(pub.id)==pub
         await manager.close()
@@ -227,7 +336,8 @@ def test_existing_automatic_video_is_not_backfilled(tmp_path):
     async def scenario():
         old=await wait_download(manager,await manager.start(pub.id,str(uuid4()),'video',automatic=True))
         assert (await manager.automatic(pub.id)).id==old.id
-        assert len(list(folder.iterdir()))==1
+        assert {item.kind for item in old.items} == {'video', 'video_zip'}
+        assert len(list(folder.iterdir()))==2
         await manager.close()
     asyncio.run(scenario())
 
@@ -248,8 +358,8 @@ def test_automatic_all_queues_behind_another_owners_video_without_aliasing(tmp_p
         fake.gate.set()
         await wait_download(manual_manager,manual)
         result=await wait_download(auto_manager,automatic)
-        assert result.state=='completed' and len(result.items)==3
-        assert len(list(folder.iterdir()))==4  # Explicit manual video plus automatic set.
+        assert result.state=='completed' and len(result.items)==4
+        assert len(list(folder.iterdir()))==6  # Explicit manual MP4 and ZIP plus automatic set.
         await auto_manager.close(); await manual_manager.close()
     asyncio.run(scenario())
 
@@ -283,7 +393,7 @@ def test_queued_automatic_restart_requires_explicit_retry_before_upload(tmp_path
         assert restored.store.get(queued.id).state=='needs_attention'
         fake.gate.set()
         retry=await wait_download(restored,await restored.retry(queued.id,str(uuid4())))
-        assert retry.state=='completed' and len(list(folder.iterdir()))==3
+        assert retry.state=='completed' and len(list(folder.iterdir()))==4
         await restored.close()
     asyncio.run(scenario())
 
@@ -324,7 +434,7 @@ def test_download_api_guards_restoration_partial_retry(tmp_path):
             if record['state'] not in ('pending','running'): break
             time.sleep(.01)
         assert record['state']=='completed'
-        assert len(list(folder.iterdir()))==3
+        assert len(list(folder.iterdir()))==4
         assert store.get(pub.id)==pub
 
 
@@ -355,7 +465,8 @@ def test_render_mismatch_does_not_download_latest_video(tmp_path):
     manager=make_manager(tmp_path,store,fake,folder)
     async def scenario():
         result=await wait_download(manager,await manager.start(pub.id,str(uuid4()),'all'))
-        assert result.state=='partial' and result.items[-1].error_code=='render_file_mismatch'
+        assert result.state=='partial' and result.items[-2].error_code=='render_file_mismatch'
+        assert result.items[-1].error_code=='video_archive_source_unavailable'
         assert fake.calls==[]
         await manager.close()
     asyncio.run(scenario())

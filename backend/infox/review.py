@@ -34,8 +34,11 @@ def publication_active(conn, video_id):
 def review_capabilities(run, *, active=False):
     reason = review_block_reason(run, active=active)
     ready = reason is None
-    return dict(can_enter_manual_review=ready, can_open_editor=ready and run.review_mode == 'manual_review',
-                can_prepare_publication=ready and run.review_mode == 'manual_review',
+    manual_ready = ready and run.review_mode == 'manual_review'
+    verified = run.stage == 'ready_for_editor' and run.asset_save.state in ('saved_verified', 'unchanged_verified')
+    return dict(can_enter_manual_review=ready, can_open_editor=manual_ready,
+                can_auto_open_editor=manual_ready or (ready and verified),
+                can_prepare_publication=manual_ready,
                 review_blocked_reason=reason)
 
 

@@ -28,6 +28,7 @@ from .infox.publishing.manager import PublicationManager
 from .infox.downloads.models import DownloadInput, RetryInput
 from .infox.downloads.store import DownloadStore
 from .infox.downloads.manager import DownloadManager
+from .infox.downloads.work_pc import request_work_pc
 from .models import MODELS, model_candidates
 from .myasset import MyassetError, fetch_myasset_source
 from .storage import list_sources, source_path
@@ -102,8 +103,11 @@ def create_app(settings: Settings | None = None, *, clipboard=None, compressor_f
     infox_publications = PublicationManager(PublicationStore(infox_runs.store),
         lambda: InfoXClient(InfoXCredentials.load(settings.root), stream_auth='bearer', timeout=publish_timeouts.read,
                            connect_timeout=publish_timeouts.connect), manager.clipboard, timeouts=publish_timeouts)
-    infox_downloads = DownloadManager(DownloadStore(infox_publications.store), manager,
-                                    lambda: infox_publications.client_factory())
+    work_pc_enabled = (settings.root / '.runtime' / 'infox-work-pc-auto-send.enabled').is_file()
+    infox_downloads = DownloadManager(
+        DownloadStore(infox_publications.store), manager, lambda: infox_publications.client_factory(),
+        work_pc_sender=request_work_pc if work_pc_enabled else None,
+    )
     infox_publications.downloads = infox_downloads
     token = secrets.token_urlsafe(32)
     identity = instance_id or secrets.token_hex(16)
@@ -266,7 +270,7 @@ def create_app(settings: Settings | None = None, *, clipboard=None, compressor_f
             publishing_active = publication_active(conn, record.video_id)
         capabilities = review_capabilities(record, active=infox_manager.active(record.id))
         if publishing_active:
-            capabilities.update(can_enter_manual_review=False, can_open_editor=False,
+            capabilities.update(can_enter_manual_review=False, can_open_editor=False, can_auto_open_editor=False,
                                 can_prepare_publication=False, review_blocked_reason='publication_active')
         return {**public_record(record), **capabilities,
                 'tracking_active': infox_manager.active(record.id)}
