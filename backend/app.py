@@ -13,7 +13,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from .config import MAX_INPUT_BYTES, Settings
+from .config import MAX_INPUT_BYTES, Settings, work_pc_auto_send_settings
 from .jobs import EditConflict, JobConflict, JobManager
 from .infox.run_models import PrepareRunInput, RunError, public_record
 from .infox.service import RunService
@@ -105,12 +105,11 @@ def create_app(settings: Settings | None = None, *, clipboard=None, compressor_f
     infox_manager = RunManager(infox_runs.store,
         lambda: InfoXClient(InfoXCredentials.load(settings.root), stream_auth='bearer'))
     publish_timeouts = PublishTimeouts()
-    work_pc_link_enabled = (settings.root / '.runtime' / 'infox-work-pc-link-auto-send.enabled').is_file()
+    work_pc_enabled, work_pc_link_enabled = work_pc_auto_send_settings(settings.root)
     infox_publications = PublicationManager(PublicationStore(infox_runs.store),
         lambda: InfoXClient(InfoXCredentials.load(settings.root), stream_auth='bearer', timeout=publish_timeouts.read,
                            connect_timeout=publish_timeouts.connect), manager.clipboard, timeouts=publish_timeouts,
         work_pc_link_sender=request_work_pc_link if work_pc_link_enabled else None)
-    work_pc_enabled = (settings.root / '.runtime' / 'infox-work-pc-auto-send.enabled').is_file()
     infox_downloads = DownloadManager(
         DownloadStore(infox_publications.store), manager, lambda: infox_publications.client_factory(),
         work_pc_sender=request_work_pc if work_pc_enabled else None,

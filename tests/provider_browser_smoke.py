@@ -59,7 +59,7 @@ def main():
             page.get_by_role('button', name='변환 및 1분 압축').click()
             expect(page.get_by_role('heading', name='모델 응답을 기다리는 중')).to_be_visible()
             expect(select).to_be_disabled()
-            assert submissions == [{'html': '<article>시장 원문</article>', 'model': MODEL, 'transcribe_numbers': False}]
+            assert submissions == [{'html': '<article>시장 원문</article>', 'model': MODEL, 'transcribe_numbers': True}]
             complete = True
             expect(page.get_by_text('응답 모델: GPT 6.1 Terra', exact=True)).to_be_visible()
             expect(select).to_have_value(MODEL)

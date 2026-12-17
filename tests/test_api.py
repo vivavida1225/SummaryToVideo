@@ -1,12 +1,13 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
+from shutil import copyfile
 from threading import Event
 
 from fastapi.testclient import TestClient
 import pytest
 
 from backend.app import create_app
-from backend.config import Settings
+from backend.config import ROOT, Settings
 
 
 class Clipboard:
@@ -26,6 +27,31 @@ def client(tmp_path, **options):
 
 def auth(c):
     return {'X-App-Token': c.get('/api/session').json()['token']}
+
+
+@pytest.mark.parametrize(('shared_defaults', 'flags', 'expected'), [
+    (True, (), (True, True)),
+    (True, ('infox-work-pc-auto-send.disabled',), (False, True)),
+    (True, ('infox-work-pc-link-auto-send.disabled',), (True, False)),
+    (True, ('infox-work-pc-auto-send.enabled', 'infox-work-pc-auto-send.disabled'), (False, True)),
+    (False, (), (False, False)),
+    (False, ('infox-work-pc-auto-send.enabled',), (True, False)),
+    (False, ('infox-work-pc-link-auto-send.enabled',), (False, True)),
+])
+def test_work_pc_auto_send_defaults_and_local_overrides(tmp_path, shared_defaults, flags, expected):
+    if shared_defaults:
+        config = tmp_path / 'config' / 'infox-work-pc.toml'
+        config.parent.mkdir()
+        copyfile(ROOT / 'config' / config.name, config)
+    if flags:
+        runtime = tmp_path / '.runtime'
+        runtime.mkdir()
+        for flag in flags:
+            (runtime / flag).touch()
+
+    app = create_app(Settings(tmp_path), clipboard=Clipboard())
+    assert (app.state.infox_downloads.work_pc_sender is not None,
+            app.state.infox_publications.work_pc_link_sender is not None) == expected
 
 
 @pytest.mark.parametrize('status', [200, 404])

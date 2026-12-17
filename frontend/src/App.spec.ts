@@ -491,31 +491,31 @@ describe('App', () => {
     expect(screen.getByRole('combobox', { name: '시작 모델' })).toBeDisabled()
   })
 
-  it('수치 전사 옵션은 기본으로 꺼져 있고 저장한 선택을 일반 변환 요청에 보낸다', async () => {
+  it('수치 전사 옵션은 기본으로 켜져 있고 저장한 선택을 일반 변환 요청에 보낸다', async () => {
     const fetchMock = installBootstrapFetch(path => path === '/api/jobs'
       ? jsonResponse(makeJob(), 202) : jsonResponse({}, 404))
     render(App)
     await finishBootstrap()
 
     const checkbox = screen.getByRole('checkbox', { name: '수치 한국어로 바로 전사' })
-    expect(checkbox).not.toBeChecked()
-    expect(localStorage.getItem('market-compressor.transcribe-numbers')).toBe('false')
-    await fireEvent.click(checkbox)
+    expect(checkbox).toBeChecked()
     expect(localStorage.getItem('market-compressor.transcribe-numbers')).toBe('true')
+    await fireEvent.click(checkbox)
+    expect(localStorage.getItem('market-compressor.transcribe-numbers')).toBe('false')
     await fireEvent.click(screen.getByRole('button', { name: '변환 및 1분 압축' }))
     await waitFor(() => expect(fetchMock.mock.calls.some(([request]) => requestPath(request) === '/api/jobs')).toBe(true))
     const call = fetchMock.mock.calls.find(([request]) => requestPath(request) === '/api/jobs')
     expect(JSON.parse(String(call?.[1]?.body))).toEqual({
-      html: '<article>오늘의 시장</article>', model: 'gpt-6.2-sol', transcribe_numbers: true,
+      html: '<article>오늘의 시장</article>', model: 'gpt-6.2-sol', transcribe_numbers: false,
     })
   })
 
   it('저장된 수치 전사 선택을 다시 불러온다', async () => {
-    localStorage.setItem('market-compressor.transcribe-numbers', 'true')
+    localStorage.setItem('market-compressor.transcribe-numbers', 'false')
     installBootstrapFetch(() => jsonResponse({}, 404))
     render(App)
     await finishBootstrap()
-    expect(screen.getByRole('checkbox', { name: '수치 한국어로 바로 전사' })).toBeChecked()
+    expect(screen.getByRole('checkbox', { name: '수치 한국어로 바로 전사' })).not.toBeChecked()
   })
 
   it('myasset 자동 변환도 현재 수치 전사 옵션을 전달한다', async () => {
@@ -530,7 +530,7 @@ describe('App', () => {
     await fireEvent.click(screen.getByRole('button', { name: 'myasset에서 불러오기' }))
     await waitFor(() => expect(fetchMock.mock.calls.some(([request]) => requestPath(request) === '/api/jobs')).toBe(true))
     const call = fetchMock.mock.calls.find(([request]) => requestPath(request) === '/api/jobs')
-    expect(JSON.parse(String(call?.[1]?.body))).toMatchObject({ transcribe_numbers: true })
+    expect(JSON.parse(String(call?.[1]?.body))).toMatchObject({ transcribe_numbers: false })
   })
 
   it('저장 중 원래 내용으로 되돌려도 미완료 요청이 있으면 이탈 경고를 유지한다', async () => {
@@ -737,7 +737,7 @@ describe('App', () => {
     expect(new Headers(imports[0]?.[1]?.headers).get('X-App-Token')).toBe('session-token')
     const jobs = fetchMock.mock.calls.filter(([request]) => requestPath(request) === '/api/jobs')
     expect(jobs).toHaveLength(1)
-    expect(JSON.parse(String(jobs[0]?.[1]?.body))).toEqual({ html, model: 'gemini-3.6-flash', transcribe_numbers: false })
+    expect(JSON.parse(String(jobs[0]?.[1]?.body))).toEqual({ html, model: 'gemini-3.6-flash', transcribe_numbers: true })
     expect(fetchMock.mock.calls.some(([request]) => /\/(copy|retry)$/.test(requestPath(request)))).toBe(false)
   })
 
@@ -914,7 +914,7 @@ describe('App', () => {
     await waitFor(() => expect(select).toBeDisabled())
     const call = fetchMock.mock.calls.find(([request]) => requestPath(request) === '/api/jobs')
     expect(JSON.parse(String(call?.[1]?.body))).toEqual({
-      html: '<article>오늘의 시장</article>', model: 'gemini-3.6-flash', transcribe_numbers: false,
+      html: '<article>오늘의 시장</article>', model: 'gemini-3.6-flash', transcribe_numbers: true,
     })
   })
 
@@ -1034,7 +1034,7 @@ describe('App', () => {
       const call = fetchMock.mock.calls.find(([request]) => requestPath(request) === '/api/jobs')
       expect(call).toBeDefined()
       expect(JSON.parse(String(call?.[1]?.body))).toEqual({
-        file_path: '오늘 시장.html', model: 'gpt-6.2-sol', transcribe_numbers: false,
+        file_path: '오늘 시장.html', model: 'gpt-6.2-sol', transcribe_numbers: true,
       })
       expect(new Headers(call?.[1]?.headers).get('X-App-Token')).toBe('session-token')
     })

@@ -1,5 +1,6 @@
 import os
 import re
+import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -10,6 +11,21 @@ from .models import MODEL
 
 ROOT = Path(__file__).resolve().parents[1]
 MAX_INPUT_BYTES = 5 * 1024 * 1024
+
+
+def work_pc_auto_send_settings(root: Path) -> tuple[bool, bool]:
+    try:
+        defaults = tomllib.loads((root / 'config' / 'infox-work-pc.toml').read_text(encoding='utf-8'))
+    except FileNotFoundError:
+        defaults = {}
+
+    def enabled(key: str, flag_name: str) -> bool:
+        flag = root / '.runtime' / flag_name
+        if flag.with_suffix('.disabled').is_file():
+            return False
+        return flag.with_suffix('.enabled').is_file() or defaults.get(key) is True
+
+    return enabled('auto_send_files', 'infox-work-pc-auto-send'), enabled('auto_send_link', 'infox-work-pc-link-auto-send')
 
 
 @dataclass

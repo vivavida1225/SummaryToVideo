@@ -32,7 +32,7 @@ const configuredKeys = computed(() => {
   return provider ? session.value?.configured_keys_by_provider[provider] ?? [] : []
 })
 const providerLabel = computed(() => selectedProvider.value === 'openai' ? 'OpenAI' : 'Gemini')
-const transcribeNumbers = ref(false)
+const transcribeNumbers = ref(true)
 const files = ref<SourceFile[]>([])
 const sourceMode = ref<'clipboard' | 'file'>('clipboard')
 const clipboardText = ref('')
@@ -624,7 +624,10 @@ onMounted(async () => {
     const savedModel = readStored('localStorage', MODEL_STORAGE_KEY)
     selectedModel.value = session.value.models.some(model => model.id === savedModel) ? savedModel! : session.value.model
     rememberModel()
-    transcribeNumbers.value = readStored('localStorage', TRANSCRIBE_NUMBERS_STORAGE_KEY) === 'true'
+    const savedTranscription = readStored('localStorage', TRANSCRIBE_NUMBERS_STORAGE_KEY)
+    if (savedTranscription === 'true' || savedTranscription === 'false') {
+      transcribeNumbers.value = savedTranscription === 'true'
+    }
     rememberTranscribeNumbers()
     const [fileResult, sourceResult] = await Promise.allSettled([
       api.files(),

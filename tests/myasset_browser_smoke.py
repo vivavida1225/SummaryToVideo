@@ -61,10 +61,7 @@ def main():
             page = browser.new_page(viewport={'width': 1440, 'height': 1000}, reduced_motion='reduce')
             page.on('pageerror', lambda error: errors.append(str(error)))
             page.route('**/api/**', route_api)
-            page.add_init_script("""
-                localStorage.setItem('market-compressor.model', 'gemini-3.8-flash');
-                localStorage.setItem('market-compressor.transcribe-numbers', 'true');
-            """)
+            page.add_init_script("localStorage.setItem('market-compressor.model', 'gemini-3.8-flash')")
             page.goto(f'http://127.0.0.1:{server.server_port}', wait_until='networkidle')
             button = page.get_by_role('button', name='myasset에서 불러오기', exact=True)
             expect(button).to_be_enabled()
