@@ -18,9 +18,9 @@ from pathlib import Path
 from playwright.sync_api import expect, sync_playwright
 
 RUN_ID = 'a' * 32
-SESSION = {'token': 'session-token', 'model': 'gpt-6.1-sol', 'configured_keys': [1],
+SESSION = {'token': 'session-token', 'model': 'gpt-6.2-sol', 'configured_keys': [1],
            'configured_keys_by_provider': {'gemini': [1], 'openai': [1]},
-           'models': [{'id': 'gpt-6.1-sol', 'label': 'GPT 6.1 Sol', 'provider': 'openai'}]}
+           'models': [{'id': 'gpt-6.2-sol', 'label': 'GPT 6.2 Sol', 'provider': 'openai'}]}
 SCRIPT = '\n'.join(f'{n}번째 장면의 시장 요약 문장입니다. 지수와 업종 흐름을 원문 그대로 전달합니다.' for n in range(1, 6))
 JOB = {'id': 'job-1', 'parent_id': None, 'state': 'completed', 'source': 'clipboard', 'created_at': '2026-11-09T00:00:00Z',
        'elapsed_seconds': 12.3, 'attempt': 1, 'max_attempts': 3, 'key_number': 1, 'retry_at': None,

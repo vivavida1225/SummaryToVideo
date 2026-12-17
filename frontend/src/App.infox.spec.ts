@@ -7,9 +7,9 @@ import type { Job } from './types'
 // Flow tests for the unified "InfoX 영상 제작 시작" button and the step layout.
 // All network, clipboard and InfoX calls are replaced by a local fetch mock.
 
-const session = { token: 'session-token', model: 'gpt-6.1-sol', configured_keys: [1],
+const session = { token: 'session-token', model: 'gpt-6.2-sol', configured_keys: [1],
   configured_keys_by_provider: { gemini: [1], openai: [1] },
-  models: [{ id: 'gpt-6.1-sol', label: 'GPT 6.1 Sol', provider: 'openai' }] }
+  models: [{ id: 'gpt-6.2-sol', label: 'GPT 6.2 Sol', provider: 'openai' }] }
 const RUN_ID = 'a'.repeat(32)
 
 function makeJob(overrides: Partial<Job> = {}): Job {

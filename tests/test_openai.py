@@ -44,7 +44,7 @@ def install(monkeypatch, answer):
 
 
 def generate(transport, **options):
-    return transport.generate(key='test-secret', model='gpt-6.1-sol', prompt='full contract',
+    return transport.generate(key='test-secret', model='gpt-6.2-sol', prompt='full contract',
         source='original source', feedback=options.pop('feedback', ''), timeout=12, **options)
 
 
@@ -55,7 +55,7 @@ def test_sdk_request_and_resource_cleanup(monkeypatch):
     request = requests[0]
     assert str(request.url) == 'https://api.openai.com/v1/responses'
     body = json.loads(request.content)
-    assert body['model'] == 'gpt-6.1-sol'
+    assert body['model'] == 'gpt-6.2-sol'
     assert body['instructions'] == 'full contract'
     assert body['input'] == [{'role': 'user', 'content': 'original source'}]
     assert body['reasoning'] == {'effort': 'low'}

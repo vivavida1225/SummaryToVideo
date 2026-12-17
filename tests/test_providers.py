@@ -15,7 +15,7 @@ from tests.test_compression import Transport
 from tests.test_jobs import Clipboard
 
 
-GPT = ['gpt-6.1-sol', 'gpt-6.1-terra', 'gpt-6-luna']
+GPT = ['gpt-6.2-sol', 'gpt-6.1-terra', 'gpt-6-luna']
 GEMINI = ['gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3.5-flash-lite']
 
 
@@ -24,6 +24,7 @@ def test_candidates_never_leave_selected_provider(family):
     for index, model in enumerate(family):
         assert model_candidates(model) == tuple(family[index:])
     assert MODEL == GPT[0]
+    assert model_candidates('gpt-6.1-sol') == tuple(GPT)
     assert model_candidates('gemini-3.7-flash') == tuple(GEMINI)
 
 

@@ -106,18 +106,19 @@ def test_myasset_html_reaches_existing_job_pipeline(tmp_path, tiny_html, compres
 def test_session_catalog_and_job_model_validation(tmp_path):
     with client(tmp_path) as c:
         session = c.get('/api/session').json()
-        assert session['model'] == 'gpt-6.1-sol'
+        assert session['model'] == 'gpt-6.2-sol'
         assert [m['id'] for m in session['models']] == [
-            'gpt-6.1-sol', 'gpt-6.1-terra', 'gpt-6-luna', 'gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3.5-flash-lite']
+            'gpt-6.2-sol', 'gpt-6.1-terra', 'gpt-6-luna', 'gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3.5-flash-lite']
         headers = auth(c)
         rejected = c.post('/api/jobs', headers=headers, json={'html': 'invalid', 'model': 'unknown'})
         assert rejected.status_code == 422 and '모델' in rejected.json()['detail']
-        chosen = c.post('/api/jobs', headers=headers, json={'html': 'invalid', 'model': 'gemini-3.7-flash'})
-        assert chosen.status_code == 202
-        assert chosen.json()['requested_model'] == 'gemini-3.8-flash'
-        c.portal.call(c.app.state.manager.wait, chosen.json()['id'])
+        for legacy_model, replacement in [('gemini-3.7-flash', 'gemini-3.8-flash'), ('gpt-6.1-sol', 'gpt-6.2-sol')]:
+            chosen = c.post('/api/jobs', headers=headers, json={'html': 'invalid', 'model': legacy_model})
+            assert chosen.status_code == 202
+            assert chosen.json()['requested_model'] == replacement
+            c.portal.call(c.app.state.manager.wait, chosen.json()['id'])
         default = c.post('/api/jobs', headers=headers, json={'html': 'invalid'})
-        assert default.json()['requested_model'] == 'gpt-6.1-sol'
+        assert default.json()['requested_model'] == 'gpt-6.2-sol'
 
 
 def test_transcription_option_defaults_off_is_stored_and_reused_for_retry(tmp_path, tiny_html):

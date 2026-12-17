@@ -5,7 +5,7 @@ Source: https://ai.google.dev/gemini-api/docs/deprecations (2026-10-14)
 """
 
 MODELS = (
-    {'id': 'gpt-6.1-sol', 'label': 'GPT 6.1 Sol', 'provider': 'openai'},
+    {'id': 'gpt-6.2-sol', 'label': 'GPT 6.2 Sol', 'provider': 'openai'},
     {'id': 'gpt-6.1-terra', 'label': 'GPT 6.1 Terra', 'provider': 'openai'},
     {'id': 'gpt-6-luna', 'label': 'GPT 6 Luna', 'provider': 'openai'},
     {'id': 'gemini-3.8-flash', 'label': 'Gemini 3.8 Flash', 'provider': 'gemini'},
@@ -13,11 +13,14 @@ MODELS = (
     {'id': 'gemini-3.5-flash-lite', 'label': 'Gemini 3.5 Flash-Lite', 'provider': 'gemini'},
 )
 MODEL = MODELS[0]['id']
+_MODEL_REPLACEMENTS = {
+    'gpt-6.1-sol': 'gpt-6.2-sol',
+    'gemini-3.7-flash': 'gemini-3.8-flash',
+}
 
 
 def model_candidates(model: str) -> tuple[str, ...]:
-    if model == 'gemini-3.7-flash':
-        model = 'gemini-3.8-flash'
+    model = _MODEL_REPLACEMENTS.get(model, model)
     ids = tuple(item['id'] for item in MODELS)
     if model not in ids:
         raise ValueError('지원하지 않는 모델입니다. 모델 목록에서 다시 선택하세요.')

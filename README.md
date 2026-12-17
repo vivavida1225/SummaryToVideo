@@ -58,9 +58,10 @@ HTML 시황을 장면별 평문으로 변환하고 Gemini 또는 GPT로 1분 영
 ```
 
 - OpenAI는 단일 `OPENAI_API_KEY`를 사용합니다. 비어 있지 않은 프로세스 환경 변수 값을 우선하고, 없으면 프로젝트 `.env`에서 읽습니다. Gemini는 기존 `.env`의 `GEMINI_API_KEY_1`, `GEMINI_API_KEY_2`, `GEMINI_API_KEY_3`을 번호순으로 읽으며 빈 키는 건너뜁니다. 화면에는 선택한 공급자의 키 설정 상태만 표시합니다. 새 환경이라면 `.env.example`을 `.env`로 복사한 뒤 값을 입력합니다.
-- 오른쪽 위 System Status의 **시작 모델** 드롭다운에서 모델을 선택합니다. 기본값은 **GPT 6.1 Sol**(`gpt-6.1-sol`)입니다. 목록은 GPT 6.1 Sol → GPT 6.1 Terra(`gpt-6.1-terra`) → GPT 6 Luna(`gpt-6-luna`) → Gemini 3.8 Flash(`gemini-3.8-flash`) → Gemini 3.6 Flash(`gemini-3.6-flash`) → Gemini 3.5 Flash-Lite(`gemini-3.5-flash-lite`) 순서입니다.
+- 오른쪽 위 System Status의 **시작 모델** 드롭다운에서 모델을 선택합니다. 기본값은 **GPT 6.2 Sol**(`gpt-6.2-sol`)입니다. 목록은 GPT 6.2 Sol → GPT 6.1 Terra(`gpt-6.1-terra`) → GPT 6 Luna(`gpt-6-luna`) → Gemini 3.8 Flash(`gemini-3.8-flash`) → Gemini 3.6 Flash(`gemini-3.6-flash`) → Gemini 3.5 Flash-Lite(`gemini-3.5-flash-lite`) 순서입니다.
 - 2026-10-14 확인한 [Google 지원 중단 공지](https://ai.google.dev/gemini-api/docs/deprecations?hl=ko)에 따라, 3.8로 자동 라우팅되는 `gemini-3.7-flash`는 선택·자동 전환 목록에서 제외합니다. 브라우저에 저장된 3.7 선택은 현재 기본값 Sol로 갱신하며, 기존 API 요청·과거 작업 재시도의 3.7 ID도 3.8로 전환합니다. 기존 작업 기록은 그대로 보존합니다.
 - 선택한 모델부터 **같은 공급자 안에서만** 아래쪽으로 폴백합니다. Sol은 Sol → Terra → Luna, Terra는 Terra → Luna, Luna는 Luna만 호출합니다. Gemini 3.8은 3.8 → 3.6 → 3.5 Flash-Lite 순서이며, GPT와 Gemini 사이에는 자동 전환하지 않습니다. 선택값은 같은 브라우저·앱 주소의 `localStorage`에 저장되어 새로고침·재접속 시 복원되며, 저장값이 없거나 지원하지 않는 값이면 Sol로 시작합니다. 기존에 저장된 유효한 Gemini·GPT 선택은 유지합니다. 브라우저 저장소가 차단되면 현재 화면에서만 선택값을 유지합니다.
+- `gpt-6.1-sol`로 저장된 브라우저 선택은 `gpt-6.2-sol`로 갱신됩니다. 이전 ID를 사용하는 API 요청과 이전 작업의 시작 모델을 따르는 재시도도 `gpt-6.2-sol`로 실행합니다.
 - 작업 중에는 모델 선택을 잠급니다. 자동 폴백은 저장된 시작 모델을 바꾸지 않으며, 진행 패널에는 실제 호출·응답 모델과 전환 사유를 표시합니다. 키 값은 브라우저·결과 파일·로그에 노출하지 않습니다.
 - 결과는 `outputs/<실행시각_고유ID>/serialized.txt`와 `compressed.txt`에 저장됩니다. `compressed.txt`에는 검증 실패 대본도 보관될 수 있으므로, 성공 여부는 화면의 경고 또는 `metadata.json`의 상태·오류를 확인하세요. 메타데이터에는 시작 모델(`requested_model`), 현재·마지막 호출 모델(`model`), 시도한 모델 목록(`attempted_models`)과 시도 횟수도 남습니다.
 - 심리·선호·우려의 추가 강조와 확산 표현 검출은 기본 활성화입니다. `심화·확대·증가`만으로 `크게·대폭·상당히·매우·급격히·극도로`를 보충하거나, 확산 근거 없이 `번졌다·퍼졌다·확산됐다`로 바꾸지 않도록 첫 호출과 보정 지침에 명시합니다. 코드는 등록된 대상·활용형과 같은 사실의 원문 근거를 좁게 대조하며, 근거를 확인할 수 없으면 추가 API 호출 없이 `needs_review`로 전환합니다. 대본과 원시 응답은 보존하고 사유는 기존 검토 화면과 `metadata.json`의 `validation_issues`에 표시합니다.
@@ -160,7 +161,7 @@ Python 직렬화만 실행할 수 있습니다.
 실제 생성 API를 사용하는 검사는 명시적으로 실행합니다. 기본값은 Sol이며 `--model`로 시작 모델을 지정할 수 있습니다. 해당 모델에서 실패하면 같은 공급자 안에서만 폴백합니다. API 사용량이 발생하며 결과는 파일로 저장합니다. 클립보드는 변경하지 않습니다.
 
 ```powershell
-.\.venv\Scripts\python.exe -m tests.live_smoke --model gpt-6.1-sol
+.\.venv\Scripts\python.exe -m tests.live_smoke --model gpt-6.2-sol
 ```
 
 프런트엔드는 `frontend/`, 백엔드는 `backend/`에 있습니다. 세부 HTTP 계약은 `docs/implementation.md`를 참고하세요. API는 루프백에서만 열리며 작업·클립보드·다운로드 요청에는 앱 세션 토큰이 필요합니다.

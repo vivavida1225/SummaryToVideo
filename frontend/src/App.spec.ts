@@ -5,10 +5,10 @@ import App from './App.vue'
 import type { Job } from './types'
 
 const session = {
-  token: 'session-token', model: 'gpt-6.1-sol', configured_keys: [1, 3],
+  token: 'session-token', model: 'gpt-6.2-sol', configured_keys: [1, 3],
   configured_keys_by_provider: { gemini: [1, 3], openai: [1] },
   models: [
-    { id: 'gpt-6.1-sol', label: 'GPT 6.1 Sol', provider: 'openai' },
+    { id: 'gpt-6.2-sol', label: 'GPT 6.2 Sol', provider: 'openai' },
     { id: 'gpt-6.1-terra', label: 'GPT 6.1 Terra', provider: 'openai' },
     { id: 'gpt-6-luna', label: 'GPT 6 Luna', provider: 'openai' },
     { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash', provider: 'gemini' },
@@ -485,7 +485,7 @@ describe('App', () => {
 
   it('GPT 요청 중에는 공급자 중립 진행 제목을 표시한다', async () => {
     sessionStorage.setItem('market-compressor.job-id', 'job-1')
-    installBootstrapFetch(() => jsonResponse(makeJob({ state: 'requesting', model: 'gpt-6.1-sol' })))
+    installBootstrapFetch(() => jsonResponse(makeJob({ state: 'requesting', model: 'gpt-6.2-sol' })))
     render(App)
     expect(await screen.findByRole('heading', { name: '모델 응답을 기다리는 중' })).toBeInTheDocument()
     expect(screen.getByRole('combobox', { name: '시작 모델' })).toBeDisabled()
@@ -506,7 +506,7 @@ describe('App', () => {
     await waitFor(() => expect(fetchMock.mock.calls.some(([request]) => requestPath(request) === '/api/jobs')).toBe(true))
     const call = fetchMock.mock.calls.find(([request]) => requestPath(request) === '/api/jobs')
     expect(JSON.parse(String(call?.[1]?.body))).toEqual({
-      html: '<article>오늘의 시장</article>', model: 'gpt-6.1-sol', transcribe_numbers: true,
+      html: '<article>오늘의 시장</article>', model: 'gpt-6.2-sol', transcribe_numbers: true,
     })
   })
 
@@ -903,9 +903,9 @@ describe('App', () => {
     render(App)
     await finishBootstrap()
     const select = screen.getByRole('combobox', { name: '시작 모델' })
-    expect(select).toHaveValue('gpt-6.1-sol')
+    expect(select).toHaveValue('gpt-6.2-sol')
     expect(Array.from((select as HTMLSelectElement).options).map(option => option.value)).toEqual([
-      'gpt-6.1-sol', 'gpt-6.1-terra', 'gpt-6-luna',
+      'gpt-6.2-sol', 'gpt-6.1-terra', 'gpt-6-luna',
       'gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3.5-flash-lite',
     ])
     await fireEvent.update(select, 'gemini-3.6-flash')
@@ -919,8 +919,9 @@ describe('App', () => {
   })
 
   it.each([
-    ['gemini-3.6-flash', 'gemini-3.6-flash'], ['removed-model', 'gpt-6.1-sol'],
-    ['gemini-3.7-flash', 'gpt-6.1-sol'], ['gpt-6.1-terra', 'gpt-6.1-terra'],
+    ['gemini-3.6-flash', 'gemini-3.6-flash'], ['removed-model', 'gpt-6.2-sol'],
+    ['gemini-3.7-flash', 'gpt-6.2-sol'], ['gpt-6.1-terra', 'gpt-6.1-terra'],
+    ['gpt-6.1-sol', 'gpt-6.2-sol'],
   ])('저장된 모델 %s를 복원한다', async (saved, expected) => {
     localStorage.setItem('market-compressor.model', saved)
     installBootstrapFetch(() => jsonResponse({}, 404))
@@ -944,10 +945,10 @@ describe('App', () => {
 
   it('폴백된 실제 모델을 표시하면서 시작 모델은 유지한다', async () => {
     sessionStorage.setItem('market-compressor.job-id', 'job-1')
-    installBootstrapFetch(() => jsonResponse(makeJob({ state: 'completed', model: 'gpt-6.1-terra', requested_model: 'gpt-6.1-sol' })))
+    installBootstrapFetch(() => jsonResponse(makeJob({ state: 'completed', model: 'gpt-6.1-terra', requested_model: 'gpt-6.2-sol' })))
     render(App)
     expect(await screen.findByText('응답 모델: GPT 6.1 Terra')).toBeInTheDocument()
-    expect(screen.getByRole('combobox', { name: '시작 모델' })).toHaveValue('gpt-6.1-sol')
+    expect(screen.getByRole('combobox', { name: '시작 모델' })).toHaveValue('gpt-6.2-sol')
   })
 
   it('파일 목록 오류가 나도 클립보드 기본 입력은 불러온다', async () => {
@@ -1033,7 +1034,7 @@ describe('App', () => {
       const call = fetchMock.mock.calls.find(([request]) => requestPath(request) === '/api/jobs')
       expect(call).toBeDefined()
       expect(JSON.parse(String(call?.[1]?.body))).toEqual({
-        file_path: '오늘 시장.html', model: 'gpt-6.1-sol', transcribe_numbers: false,
+        file_path: '오늘 시장.html', model: 'gpt-6.2-sol', transcribe_numbers: false,
       })
       expect(new Headers(call?.[1]?.headers).get('X-App-Token')).toBe('session-token')
     })

@@ -39,6 +39,8 @@ def main():
         elif path == 'jobs/provider':
             data = {**job, 'state': 'completed', 'model': 'gpt-6.1-terra', 'attempt': 2,
                     'compressed': '완성 대본입니다.', 'body_char_count': 9} if complete else job
+        elif path == 'jobs/provider/infox-runs':
+            data = {'run': None}
         else:
             raise AssertionError(path)
         route.fulfill(json=data, status=202 if path == 'jobs' else 200)
