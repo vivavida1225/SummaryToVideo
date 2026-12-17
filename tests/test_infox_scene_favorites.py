@@ -36,7 +36,7 @@ def test_topic_priority(text, topics):
 
 
 def test_reviewed_catalog():
-    assert len(VISUALS) == 86
+    assert len(VISUALS) == 85
     assert all(len(key) == 64 and item['visual'] and item['topics'] for key, item in VISUALS.items())
 
 

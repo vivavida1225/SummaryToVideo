@@ -9,6 +9,12 @@ from pydantic import ValidationError
 from .plan_models import FavoriteCandidate, PlanError, SearchEvidence, SelectionPolicy
 
 
+# Keep explicitly removed clips out of both new plans and frozen-plan rechecks.
+EXCLUDED_FAVORITE_KEYS = frozenset({
+    '0eaad1b6b7dca487c81862dfce53c7e49ee47e69062dcff823ca1d3693804f47',  # 반도체 검사와 클린룸
+})
+
+
 def candidate_from_item(raw):
     title = raw.get('title', '')
     if not isinstance(title, str) or '://' in title or any(ord(c) < 32 for c in title):
@@ -57,13 +63,16 @@ async def collect_favorites(client, *, policy=None, source='video'):
             except (KeyError, TypeError, ValueError, ValidationError):
                 rejected += 1
                 continue
+            key = candidate.key()
+            if key in EXCLUDED_FAVORITE_KEYS:
+                continue
             candidates.append(candidate)
-            raw_items[candidate.key()] = raw
+            raw_items[key] = raw
         skip += len(items)
         if skip == total:
             return FavoriteResults(tuple(candidates), raw_items, SearchEvidence(
                 search=policy.search, fetched_at=datetime.now(timezone.utc).isoformat(), total=total, pages=page+1,
-                usable_schema_count=len(candidates), rejected_schema_count=rejected))
+                usable_schema_count=total - rejected, rejected_schema_count=rejected))
         if not items:
             raise PlanError('pagination_invalid')
     raise PlanError('pagination_limit')

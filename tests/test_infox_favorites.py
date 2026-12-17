@@ -55,6 +55,27 @@ def test_frozen_candidate_never_switches_on_reorder_or_media_failure():
     asyncio.run(scenario())
 
 
+def test_excluded_clip_is_never_probed_for_new_or_frozen_selection(monkeypatch):
+    from backend.infox import favorites
+
+    async def scenario():
+        client = FavoritesClient([favorite(0), favorite(1)])
+        deleted = favorites.candidate_from_item(client.items[0])
+        monkeypatch.setattr(favorites, 'EXCLUDED_FAVORITE_KEYS',
+                            favorites.EXCLUDED_FAVORITE_KEYS | {deleted.key()})
+        result = await favorites.collect_favorites(client)
+        assert deleted.key() not in result.raw
+        assert result.evidence.total == 2 and result.evidence.usable_schema_count == 2
+
+        selected = await favorites.choose_favorite(client, result)
+        assert selected.id == 'item-1' and selected.video_id == deleted.video_id
+        with pytest.raises(favorites.PlanError, match='selection_unavailable'):
+            await favorites.choose_favorite(client, result, frozen=deleted)
+        assert client.probes == ['item-1']
+
+    asyncio.run(scenario())
+
+
 @pytest.mark.parametrize('mode', ['empty_page', 'wrong_skip', 'changed_total', 'page_limit'])
 def test_incomplete_or_unstable_pages_are_explicitly_rejected(mode):
     from backend.infox.favorites import collect_favorites, PlanError
