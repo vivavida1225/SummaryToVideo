@@ -2,7 +2,7 @@ import asyncio
 import secrets
 import re
 from contextlib import asynccontextmanager
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Literal
 from urllib.parse import urlsplit
@@ -33,6 +33,10 @@ from .infox.downloads.work_pc import request_work_pc
 from .models import MODELS, model_candidates
 from .myasset import MyassetError, fetch_myasset_source
 from .storage import list_sources, source_path
+
+
+MYASSET_DEFAULT_GUBUN = 30
+KST = timezone(timedelta(hours=9))
 
 
 class ModelInput(BaseModel):
@@ -76,7 +80,7 @@ class InfoXAuditInput(BaseModel):
 class MyassetInput(BaseModel):
     model_config = ConfigDict(extra='forbid')
     base_date: date
-    gubun: int = Field(default=30, strict=True, ge=0)
+    gubun: int = Field(default=MYASSET_DEFAULT_GUBUN, strict=True, ge=0)
 
     @field_validator('base_date', mode='before')
     @classmethod
@@ -94,7 +98,7 @@ class MyassetSource(BaseModel):
 
 
 def create_app(settings: Settings | None = None, *, clipboard=None, compressor_factory=None,
-               instance_id: str | None = None, shutdown=None) -> FastAPI:
+               instance_id: str | None = None, shutdown=None, startup_myasset: bool = False) -> FastAPI:
     settings = settings or Settings()
     manager = JobManager(settings, clipboard=clipboard, compressor_factory=compressor_factory)
     infox_runs = RunService(manager, RunStore(settings.root))
@@ -114,15 +118,24 @@ def create_app(settings: Settings | None = None, *, clipboard=None, compressor_f
     infox_publications.downloads = infox_downloads
     token = secrets.token_urlsafe(32)
     identity = instance_id or secrets.token_hex(16)
+    startup_source: asyncio.Task | None = None
+    startup_source_lock = asyncio.Lock()
 
     @asynccontextmanager
     async def lifespan(_app):
+        nonlocal startup_source
         await infox_downloads.recover()
         await infox_manager.recover()
         await infox_publications.recover()
+        if startup_myasset:
+            startup_source = asyncio.create_task(
+                fetch_myasset_source(datetime.now(KST).date(), MYASSET_DEFAULT_GUBUN))
         try:
             yield
         finally:
+            if startup_source is not None:
+                startup_source.cancel()
+                await asyncio.gather(startup_source, return_exceptions=True)
             await infox_publications.close()
             await infox_downloads.close()
             await infox_manager.close()
@@ -224,6 +237,7 @@ def create_app(settings: Settings | None = None, *, clipboard=None, compressor_f
     @app.get('/api/session')
     async def session():
         return {'token': token, 'model': settings.model, 'models': MODELS,
+                'myasset_startup_available': startup_source is not None,
                 'configured_keys': [number for number, _ in settings.keys()],
                 'configured_keys_by_provider': {
                     provider: [number for number, _ in settings.keys(provider)]
@@ -246,6 +260,21 @@ def create_app(settings: Settings | None = None, *, clipboard=None, compressor_f
             return await fetch_myasset_source(data.base_date, data.gubun)
         except MyassetError as exc:
             raise HTTPException(exc.status_code, exc.detail) from None
+
+    @app.post('/api/sources/myasset/startup', response_model=MyassetSource | None)
+    async def take_myasset_startup_source():
+        nonlocal startup_source
+        # Only one tab receives the fetched source and submits it through the usual job API.
+        async with startup_source_lock:
+            if startup_source is None:
+                return None
+            try:
+                source = await asyncio.shield(startup_source)
+            except MyassetError as exc:
+                startup_source = None
+                raise HTTPException(exc.status_code, exc.detail) from None
+            startup_source = None
+            return source
 
     @app.post('/api/jobs', status_code=202)
     async def start_job(data: JobInput):

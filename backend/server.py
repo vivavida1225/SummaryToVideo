@@ -21,7 +21,7 @@ def main():
         if server:
             server.should_exit = True
 
-    app = create_app(instance_id=args.instance_id, shutdown=shutdown)
+    app = create_app(instance_id=args.instance_id, shutdown=shutdown, startup_myasset=True)
     server = uvicorn.Server(uvicorn.Config(app, host='127.0.0.1', port=args.port,
                                           access_log=False, log_level='info'))
     server.run()

@@ -124,6 +124,10 @@ export const api = {
     return request('/api/sources/myasset', { method: 'POST', body: JSON.stringify({ base_date: baseDate, gubun }) })
   },
 
+  takeMyassetStartupSource(): Promise<MyassetSource | null> {
+    return request('/api/sources/myasset/startup', { method: 'POST' })
+  },
+
   async files(): Promise<SourceFile[]> {
     const response = await request<{ files: SourceFile[] }>('/api/files')
     return response.files

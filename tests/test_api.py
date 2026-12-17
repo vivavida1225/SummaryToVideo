@@ -1,3 +1,7 @@
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
+from threading import Event
+
 from fastapi.testclient import TestClient
 import pytest
 
@@ -15,12 +19,58 @@ class Clipboard:
         pass
 
 
-def client(tmp_path):
-    return TestClient(create_app(Settings(tmp_path), clipboard=Clipboard()), base_url='http://127.0.0.1:8765')
+def client(tmp_path, **options):
+    app = create_app(Settings(tmp_path), clipboard=Clipboard(), **options)
+    return TestClient(app, base_url='http://127.0.0.1:8765')
 
 
 def auth(c):
     return {'X-App-Token': c.get('/api/session').json()['token']}
+
+
+@pytest.mark.parametrize('status', [200, 404])
+def test_myasset_startup_fetches_once_before_opening_a_browser(tmp_path, monkeypatch, status):
+    from backend.myasset import MyassetError
+
+    class StartupClock(datetime):
+        @classmethod
+        def now(cls, tz):
+            return cls(2026, 12, 16, 15, 30, tzinfo=timezone.utc).astimezone(tz)
+
+    calls = []
+    started = Event()
+    source = dict(html='<p>news</p>', source_url='https://www.myasset.com/', base_date='2026-12-17', gubun=30)
+
+    async def fetch(base_date, gubun):
+        calls.append((base_date.isoformat(), gubun))
+        started.set()
+        if status == 404:
+            raise MyassetError(404, '게시글 본문을 찾을 수 없습니다.')
+        return source
+
+    monkeypatch.setattr('backend.app.datetime', StartupClock)
+    monkeypatch.setattr('backend.app.fetch_myasset_source', fetch)
+    path = '/api/sources/myasset/startup'
+    with client(tmp_path, startup_myasset=True) as c:
+        assert started.wait(timeout=3)
+        assert calls == [('2026-12-17', 30)]
+        assert c.get('/api/session').json()['myasset_startup_available'] is True
+        assert c.post(path).status_code == 403
+        headers = auth(c)
+        with ThreadPoolExecutor(max_workers=2) as tabs:
+            requests = [tabs.submit(c.post, path, headers=headers) for _ in range(2)]
+            responses = [request.result() for request in requests]
+        claimed, = [response for response in responses if response.json() is not None]
+        assert claimed.status_code == status
+        assert claimed.json() == (source if status == 200 else {'detail': '게시글 본문을 찾을 수 없습니다.'})
+        assert c.get('/api/session').json()['myasset_startup_available'] is False
+        assert c.post(path, headers=headers).json() is None
+        assert len(calls) == 1
+        assert not c.app.state.manager.jobs
+
+    with client(tmp_path, startup_myasset=True) as c:
+        c.post(path, headers=auth(c))
+        assert calls == [('2026-12-17', 30)] * 2
 
 
 def test_myasset_source_requires_auth_and_defaults_to_30(tmp_path, monkeypatch):

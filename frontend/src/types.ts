@@ -46,6 +46,7 @@ export interface Job {
 
 export interface SessionInfo {
   token: string
+  myasset_startup_available?: boolean
   model: string
   models: ModelOption[]
   configured_keys: number[]

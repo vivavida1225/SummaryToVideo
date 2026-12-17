@@ -642,6 +642,7 @@ onMounted(async () => {
   } finally {
     loading.value = false
   }
+  if (!disposed && session.value?.myasset_startup_available) await loadMyasset(true)
 })
 
 onBeforeUnmount(() => {
@@ -715,7 +716,7 @@ async function closeMyassetSettings() {
   myassetSettingsButton.value?.focus()
 }
 
-async function loadMyasset() {
+async function loadMyasset(startup = false) {
   if (inputBusy.value || !selectedModel.value || myassetSettingsError.value) return
   const baseDate = myassetDate.value
   const gubun = Number(myassetGubun.value)
@@ -726,8 +727,9 @@ async function loadMyasset() {
   sourceError.value = ''
   try {
     await flushCompressed()
-    const source = await api.myassetSource(baseDate, gubun)
     if (disposed) return
+    const source = startup ? await api.takeMyassetStartupSource() : await api.myassetSource(baseDate, gubun)
+    if (!source || disposed) return
     sourceMode.value = 'clipboard'
     clipboardFormat.value = 'html'
     clipboardText.value = source.html
@@ -1063,9 +1065,10 @@ const infoxEditorStatusVisible = computed(() => !!editorAttempt.value || !!edito
               <h2 id="source-heading">원문 선택</h2>
             </div>
             <div class="myasset-actions">
-              <button class="ghost-button myasset-load" type="button"
-                :disabled="inputBusy || !selectedModel || !!myassetSettingsError" @click="loadMyasset">
-                {{ fetchingMyasset ? 'myasset에서 불러오는 중…' : 'myasset에서 불러오기' }}
+              <button class="myasset-load" type="button" :aria-busy="fetchingMyasset"
+                :disabled="inputBusy || !selectedModel || !!myassetSettingsError" @click="loadMyasset()">
+                <span class="myasset-load-icon" aria-hidden="true"></span>
+                <span>{{ fetchingMyasset ? 'myasset에서 불러오는 중…' : 'myasset에서 불러오기' }}</span>
               </button>
               <div class="myasset-settings" @keydown.esc.stop.prevent="closeMyassetSettings">
                 <button ref="myassetSettingsButton" class="ghost-button" type="button"
