@@ -3,7 +3,9 @@ import { computed } from 'vue'
 import type { InfoXReplacementPlan } from '../types'
 
 const props = defineProps<{ plan: InfoXReplacementPlan; saveStarted?: boolean; saved?: boolean }>()
-const allClips = computed(() => props.plan.selections.flatMap(x => x.clips?.length ? x.clips.map(c => c.candidate) : [x.candidate]))
+const favorites = computed(() => props.plan.policy?.reuse_policy === 'scene_favorites_v1'
+  ? props.plan.selections.filter(choice => choice.target.scene_index > 0) : props.plan.selections)
+const allClips = computed(() => favorites.value.flatMap(x => x.clips?.length ? x.clips.map(c => c.candidate) : [x.candidate]))
 const uniqueSegments = computed(() => new Set(allClips.value.map(c => `${c.bucket}:${c.segment}`)).size)
 const search = computed(() => props.plan.policy?.search ?? props.plan.search_evidence?.search ?? '반도체')
 const verified = computed(() => ['scope_preserved', 'normal_assets_preserved', 'layout_preserved',
@@ -33,15 +35,15 @@ const errors: Record<string, string> = {
   <section v-if="plan.policy?.reuse_policy === 'scene_favorites_v1'" aria-label="장면별 즐겨찾기 배치" class="scene-plan">
     <p v-if="plan.state === 'selecting' || plan.state === 'selected'">후보 선택과 로컬 변환을 확인하는 중…</p>
     <p v-if="plan.state === 'ready' && verified && !saveStarted && !saved">배치안 검증 완료 · 저장 전</p>
-    <p v-if="plan.error_code" class="inline-error">
+    <p v-if="plan.error_code && !plan.error_code.startsWith('market_close_')" class="inline-error">
       {{ plan.error_scene ? plan.error_scene + '장면 · ' : '' }}{{ errors[plan.error_code] ?? '배치안을 확인하세요.' }}
     </p>
-    <p v-if="plan.state === 'not_needed'">1장면 기존 화면 유지</p>
-    <template v-if="plan.selections.length">
+    <p v-if="plan.state === 'not_needed' && !plan.market_close?.length">1장면 기존 화면 유지</p>
+    <template v-if="favorites.length">
       <h5>{{ saved ? '저장된 자동 배치안' : '즐겨찾기 배치안' }}</h5>
-      <p>즐겨찾기 {{ plan.search_evidence?.total }}개 · {{ plan.selections.length }}개 장면 · 영상 {{ allClips.length }}개 배치</p>
-      <div class="scene-row"><strong>1장면</strong><span>기존 화면 유지</span></div>
-      <div v-for="choice in plan.selections" :key="choice.target.scene_index" class="scene-row">
+      <p>즐겨찾기 {{ plan.search_evidence?.total }}개 · {{ favorites.length }}개 장면 · 영상 {{ allClips.length }}개 배치</p>
+      <div v-if="!plan.market_close?.length" class="scene-row"><strong>1장면</strong><span>기존 화면 유지</span></div>
+      <div v-for="choice in favorites" :key="choice.target.scene_index" class="scene-row">
         <strong>{{ choice.target.scene_index + 1 }}장면</strong>
         <div>
           <strong>{{ choice.topics?.join(' · ') }}</strong>

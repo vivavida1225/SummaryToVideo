@@ -737,7 +737,9 @@ describe('App', () => {
     expect(new Headers(imports[0]?.[1]?.headers).get('X-App-Token')).toBe('session-token')
     const jobs = fetchMock.mock.calls.filter(([request]) => requestPath(request) === '/api/jobs')
     expect(jobs).toHaveLength(1)
-    expect(JSON.parse(String(jobs[0]?.[1]?.body))).toEqual({ html, model: 'gemini-3.6-flash', transcribe_numbers: true })
+    expect(JSON.parse(String(jobs[0]?.[1]?.body))).toEqual({
+      html, source_date: '2026-09-17', model: 'gemini-3.6-flash', transcribe_numbers: true,
+    })
     expect(fetchMock.mock.calls.some(([request]) => /\/(copy|retry)$/.test(requestPath(request)))).toBe(false)
   })
 

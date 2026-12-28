@@ -4,7 +4,7 @@ import copy
 import math
 import random
 
-from .plan_models import PlanError, PreservationChecks, ReplacementChoice, ReplacementClip
+from .plan_models import MarketCloseCandidate, PlanError, PreservationChecks, ReplacementChoice, ReplacementClip
 from .replacement import (_target_node, _scene_frames, slot_durations, _layout, _new_media,
                           _ephemeral)
 
@@ -49,9 +49,11 @@ def make_sequence_choices(state, audit, candidates, *, rng=None):
 
 def _source(state, choice):
     """Scene plans replace a full track, independent of its previous cut points."""
-    scene, node, media, _ = _target_node(state, choice.target, whole_scene=bool(choice.topics))
+    market_close = isinstance(choice.candidate, MarketCloseCandidate)
+    whole_scene = bool(choice.topics) or market_close
+    scene, node, media, _ = _target_node(state, choice.target, whole_scene=whole_scene, market_close=market_close)
     budget = _scene_frames(state, scene)
-    if not choice.topics:
+    if not whole_scene:
         return media, slot_durations(node['type']['resolvedName'], media, budget)
     # These describe the outgoing sketch search, never the new footage.
     obsolete = {'sketch_segment_id', 'sketch_term_hits', '_requires_jina'}
@@ -79,7 +81,10 @@ def _groups(state, choices):
                 raise PlanError('transform_invalid')
             _target_node(state, target)
         clips = choice.clips
-        if choice.topics:
+        if isinstance(choice.candidate, MarketCloseCandidate):
+            if len(clips) != 1 or choice.target.scene_index != 0 or choice.topics:
+                raise PlanError('transform_invalid')
+        elif choice.topics:
             if (len(clips) not in (2, 3)
                     or len({(c.candidate.bucket, c.candidate.segment) for c in clips}) != len(clips)):
                 raise PlanError('transform_invalid')

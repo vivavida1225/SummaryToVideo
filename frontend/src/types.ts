@@ -108,6 +108,7 @@ export interface InfoXRun {
     revision: number
     text: string
     text_sha256: string
+    market_close_date?: string | null
     scenes: Array<{ line_number: number; scene_index: number; text: string }>
     settings: { title: string; template_id: number; voice_id: string; voice_speed: string; auto_replace: boolean }
   }
@@ -131,6 +132,7 @@ export interface InfoXAssetSave {
   write_error_code?: string | null
   write_status?: number | null
   read_error_code?: string | null
+  market_close_unverified?: boolean
   response_version?: string | null
   verified_version?: string | null
 }
@@ -197,6 +199,8 @@ export interface InfoXReplacementPlan {
   state: string
   error_scene?: number | null
   error_code?: string | null
+  market_close?: Array<{ candidate: { market: 'KOSPI' | 'KOSDAQ'; title: string } }>
+  market_close_issues?: Array<'KOSPI' | 'KOSDAQ'>
   policy?: { search: string; reuse_policy: string }
   search_evidence?: { total: number; pages: number; search?: string } | null
   checks?: Record<string, boolean>

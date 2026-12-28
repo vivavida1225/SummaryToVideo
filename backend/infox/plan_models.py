@@ -10,9 +10,10 @@ from .asset_models import AuditModel, AssetItem, AssetReference
 
 
 class PlanError(Exception):
-    def __init__(self, code, *, scene=None):
+    def __init__(self, code, *, scene=None, markets=()):
         self.code = code
         self.scene = scene
+        self.markets = markets
         super().__init__(code)
 
 
@@ -31,7 +32,7 @@ class SelectionPolicy(AuditModel):
         return self.reuse_policy == 'scene_favorites_v1'
 
 
-class FavoriteCandidate(AuditModel):
+class VideoCandidate(AuditModel):
     source: Literal['video'] = 'video'
     id: str = Field(pattern=r'^[A-Za-z0-9_-]{1,128}$')
     video_id: str = Field(pattern=r'^[A-Za-z0-9_-]{1,128}$')
@@ -45,7 +46,6 @@ class FavoriteCandidate(AuditModel):
     width: int = Field(gt=0)
     height: int = Field(gt=0)
     title: str = Field(default='', max_length=500)
-    is_favorite: Literal[True] = True
 
     @field_validator('bucket', 'segment', 'thumbnail')
     @classmethod
@@ -55,6 +55,36 @@ class FavoriteCandidate(AuditModel):
     def key(self):
         data = [self.source, self.id, self.video_id, self.bucket, self.segment]
         return hashlib.sha256(json.dumps(data, ensure_ascii=False).encode()).hexdigest()
+
+
+class FavoriteCandidate(VideoCandidate):
+    is_favorite: Literal[True] = True
+
+
+Market = Literal['KOSPI', 'KOSDAQ']
+MARKETS = ('KOSPI', 'KOSDAQ')
+
+
+class MarketCloseCandidate(VideoCandidate):
+    market: Market
+
+
+class MarketClosePlacement(AuditModel):
+    target: AssetItem
+    candidate: MarketCloseCandidate
+
+    def matches(self, reference):
+        c = self.candidate
+        source_path, marker, _ = c.segment.rpartition('/segments/')
+        filenames = {c.segment}
+        if marker:
+            filenames.add(f'{source_path}/video.mp4')
+        return (reference.kind == 'video' and reference.filename in filenames and reference.bucket == c.bucket
+                and reference.segment == c.segment and reference.video_id == c.video_id)
+
+    @property
+    def needs_replacement(self):
+        return not self.matches(self.target.reference)
 
 
 class SearchEvidence(AuditModel):
@@ -70,7 +100,7 @@ class SearchEvidence(AuditModel):
 
 
 class ReplacementClip(AuditModel):
-    candidate: FavoriteCandidate
+    candidate: FavoriteCandidate | MarketCloseCandidate
     visual: str = ''
     reason: str = ''
     generic: bool = False
@@ -81,7 +111,7 @@ class ReplacementClip(AuditModel):
 class ReplacementChoice(AuditModel):
     target: AssetItem
     topics: tuple[str, ...] = ()
-    candidate: FavoriteCandidate
+    candidate: FavoriteCandidate | MarketCloseCandidate
     slot_frames: int = Field(gt=0)
     result_item_index: int | None = Field(default=None, ge=0)
     # Empty for persisted legacy plans. candidate remains the first clip for compatibility.
@@ -102,6 +132,35 @@ def plan_targets(policy, audit, scene_count):
             raise PlanError('scene_layout', scene=index + 1)
         targets.append(items[0])
     return tuple(targets)
+
+
+def validate_selection_targets(run, choices, market_close):
+    policy = run.replacement_plan.policy
+    favorites = () if policy.by_scene and not run.snapshot.settings.auto_replace else plan_targets(
+        policy, run.asset_audit, len(run.snapshot.scenes))
+    market_choices = tuple(x for x in choices if isinstance(x.candidate, MarketCloseCandidate))
+    favorite_choices = tuple(x for x in choices if isinstance(x.candidate, FavoriteCandidate))
+    required = tuple(p for p in market_close if p.needs_replacement)
+    return (market_targets_match(run, market_close)
+            and tuple(x.target for x in favorite_choices) == favorites
+            and all(bool(x.topics) == policy.by_scene for x in favorite_choices)
+            and tuple((x.target, x.candidate) for x in market_choices) ==
+            tuple((p.target, p.candidate) for p in required))
+
+
+def market_close_targets(audit):
+    targets = tuple(item for item in audit.items if item.scene_index == 0)
+    if (len(targets) != len(MARKETS) or len({item.layer_id for item in targets}) != len(MARKETS)
+            or any(item.item_index not in (None, 0) for item in targets)):
+        raise PlanError('market_close_layout', scene=1)
+    return targets
+
+
+def market_targets_match(run, placements):
+    if run.snapshot.market_close_date is None:
+        return not placements
+    return (tuple(p.candidate.market for p in placements) == MARKETS
+            and tuple(p.target for p in placements) == market_close_targets(run.asset_audit))
 
 
 class PreservationChecks(AuditModel):
@@ -125,18 +184,22 @@ class ReplacementPlan(AuditModel):
     result_fingerprint: str | None = Field(default=None, pattern=r'^[0-9a-f]{64}$')
     selections: tuple[ReplacementChoice, ...] = ()
     search_evidence: SearchEvidence | None = None
+    market_close: tuple[MarketClosePlacement, ...] = ()
+    market_close_issues: tuple[Market, ...] = ()
     checks: PreservationChecks = Field(default_factory=PreservationChecks)
     checked_at: str | None = None
     error_code: Literal['audit_required', 'source_changed', 'draft_changed', 'candidates_empty',
         'no_usable_candidate', 'pagination_invalid', 'pagination_limit', 'availability_limit',
         'selection_unavailable', 'unsupported_uservideo', 'unsupported_timing', 'unsupported_media',
-        'transform_invalid', 'authentication_required', 'read_failed', 'scene_layout', 'scene_candidates'] | None = None
+        'transform_invalid', 'authentication_required', 'read_failed', 'scene_layout', 'scene_candidates',
+        'market_close_layout', 'market_close_unavailable'] | None = None
     error_scene: int | None = None
 
     @model_validator(mode='after')
     def ready_has_evidence(self):
         if self.state == 'ready' and (not self.selections or not self.source_version or not self.source_fingerprint
-                or not self.result_fingerprint or not self.search_evidence or not self.checked_at
+                or not self.result_fingerprint or not self.checked_at
+                or (any(isinstance(c.candidate, FavoriteCandidate) for c in self.selections) and not self.search_evidence)
                 or self.error_code or not self.checks.ready):
             raise ValueError('unverified replacement plan')
         if self.state == 'selected' and (not self.selections or not self.source_fingerprint or not self.source_version):

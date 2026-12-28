@@ -1,7 +1,7 @@
 """Validated, credential-free durable execution records for InfoX."""
 
 import hashlib
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import Literal
 from uuid import UUID
 
@@ -82,6 +82,12 @@ class Snapshot(StrictModel):
     generation_state: Literal['completed', 'needs_review', 'failed']
     validation_issues: tuple[str, ...]
     warnings: tuple[str, ...]
+    market_close_date: str | None = Field(default=None, pattern=r'^\d{4}-\d{2}-\d{2}$')
+
+    @field_validator('market_close_date')
+    @classmethod
+    def valid_market_close_date(cls, value):
+        return date.fromisoformat(value).isoformat() if value is not None else None
 
 
 class Receipt(StrictModel):

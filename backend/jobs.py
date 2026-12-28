@@ -2,7 +2,7 @@ import asyncio
 import copy
 import time
 import uuid
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 
 from .clipboard import WindowsClipboard
 from .compression import CompressionError, Compressor, ResponseValidationError
@@ -16,6 +16,14 @@ from .validation import count_characters
 
 def now() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+def job_source_date(job: dict) -> date:
+    if job.get('source_date'):
+        return date.fromisoformat(job['source_date'])
+    if job.get('created_at'):
+        return datetime.fromisoformat(job['created_at']).astimezone(timezone(timedelta(hours=9))).date()
+    return date.fromisoformat(job['id'][:8])
 
 
 class JobConflict(Exception):
@@ -38,7 +46,7 @@ class JobManager:
         self.active_id = None
 
     def start(self, *, html=None, file_path=None, snapshot=None, parent_id=None, model=None,
-              transcribe_numbers=False, repair_context=None) -> dict:
+              transcribe_numbers=False, repair_context=None, source_date: date | None = None) -> dict:
         if self.active_id:
             raise JobConflict(self.active_id)
         model = model if model is not None else self.settings.model
@@ -53,6 +61,8 @@ class JobManager:
                    warnings=[], error=None, output_dir=f'outputs/{job_id}', events=[], model=model,
                    requested_model=model, attempted_models=[], validation_issues=[], excess_char_count=0,
                    revision=0, edited_at=None, transcribe_numbers=transcribe_numbers)
+        if source_date is not None:
+            job['source_date'] = source_date.isoformat()
         self.jobs[job_id] = job
         self.started[job_id] = time.monotonic()
         self.active_id = job_id
@@ -88,7 +98,8 @@ class JobManager:
                 raise ValueError('보정할 대본이 없습니다. 원문으로 새 작업을 시작하세요.')
             context = dict(previous_response=original['compressed'], validation_issues=list(original.get('validation_issues', [])))
         return self.start(snapshot=original['serialized'], parent_id=job_id, model=requested,
-                          transcribe_numbers=original.get('transcribe_numbers', False), repair_context=context)
+                          transcribe_numbers=original.get('transcribe_numbers', False), repair_context=context,
+                          source_date=job_source_date(original))
 
     def artifact(self, job_id: str, name: str) -> str:
         if name not in {'serialized.txt', 'compressed.txt'}:

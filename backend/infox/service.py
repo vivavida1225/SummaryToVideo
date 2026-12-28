@@ -5,7 +5,7 @@ import re
 from uuid import uuid4
 
 from ..config import MAX_INPUT_BYTES
-from ..jobs import JobManager
+from ..jobs import JobManager, job_source_date
 from .run_models import PrepareRunInput, RunError, RunRecord, Scene, Snapshot, now, text_hash
 from .store import RunStore
 from .plan_models import ReplacementPlan, SelectionPolicy
@@ -63,9 +63,11 @@ class RunService:
         snapshot = Snapshot(job_id=job_id, revision=request.revision, text=text, text_sha256=text_hash(text),
             scenes=tuple(scenes), settings=settings, confirmed_at=timestamp,
             review_confirmed=request.review_confirmed, generation_state=job['state'],
-            validation_issues=tuple(job.get('validation_issues', [])), warnings=tuple(job.get('warnings', [])))
+            validation_issues=tuple(job.get('validation_issues', [])), warnings=tuple(job.get('warnings', [])),
+            market_close_date=job_source_date(job).isoformat())
         key = _digest({'job_id': job_id, 'revision': request.revision, 'text_sha256': snapshot.text_sha256,
                        'placement': policy.reuse_policy,
+                       'market_close_date': snapshot.market_close_date,
                        'settings': snapshot.settings.model_dump(mode='json')})
         record = RunRecord(id=uuid4().hex, created_at=timestamp, updated_at=timestamp, snapshot=snapshot,
             replacement_plan=ReplacementPlan(policy=policy))

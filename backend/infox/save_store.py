@@ -4,6 +4,7 @@ import math
 from datetime import datetime
 
 from .asset_models import AssetReference, FavoriteReplacement
+from .plan_models import FavoriteCandidate, validate_selection_targets
 from .sequences import choice_clips
 from .run_models import RunError, now
 from .save_models import AssetSave, remote_version
@@ -26,11 +27,10 @@ class SaveStoreMixin:
                 raise RunError('save_not_ready')
             if save.state in ('saved_verified', 'unchanged_verified'):
                 raise RunError('save_already_verified')
-            if plan.state == 'ready' and (not r.snapshot.settings.auto_replace or not plan.selections):
-                raise RunError('save_not_ready')
-            needs_plan = (r.snapshot.settings.auto_replace and len(r.snapshot.scenes) > 1
-                          if plan.policy.by_scene else r.asset_audit.counts()['detected'])
-            if plan.state == 'not_needed' and (plan.selections or needs_plan):
+            if ((plan.state == 'ready') != bool(plan.selections)
+                    or (not r.snapshot.settings.auto_replace and any(
+                        isinstance(choice.candidate, FavoriteCandidate) for choice in plan.selections))
+                    or not validate_selection_targets(r, plan.selections, plan.market_close)):
                 raise RunError('save_not_ready')
             # Claim a local check; this is NOT permission to replay a pending POST.
             data.update(stage='verifying_assets' if save.receipt_state != 'not_sent' else 'replacing_assets',
@@ -74,13 +74,16 @@ class SaveStoreMixin:
                         'error_code': 'verification_failed' if conflicting_ack else r.asset_save.error_code})
         return self.get(run_id)
 
-    def fail_save(self, run_id: str, code: str, *, expected_version: int, read_error_code: str | None = None):
+    def fail_save(self, run_id: str, code: str, *, expected_version: int, read_error_code: str | None = None,
+                  market_close_unverified: bool | None = None):
         with self._edit(run_id, expected_version) as (r, data):
             if r.stage not in SAVE_STAGES:
                 raise RunError('invalid_stage')
             data.update(stage='needs_attention', asset_save={**r.asset_save.model_dump(),
                         'state': 'needs_attention', 'checked_at': now(),
-                        'error_code': r.asset_save.write_error_code or code, 'read_error_code': read_error_code})
+                        'error_code': r.asset_save.write_error_code or code, 'read_error_code': read_error_code,
+                        'market_close_unverified': (r.asset_save.market_close_unverified
+                            if market_close_unverified is None else market_close_unverified)})
         return self.get(run_id)
 
     def finish_save(self, run_id: str, *, verified_version: str, fingerprint: str, expected_version: int,
@@ -104,6 +107,8 @@ class SaveStoreMixin:
             for choice in p.selections:
                 for clip in choice_clips(choice):
                     c, target = clip.candidate, choice.target
+                    if not isinstance(c, FavoriteCandidate):
+                        continue
                     entry = FavoriteReplacement(run_id=r.id, video_id=r.video_id,
                         scene_index=target.scene_index, scene_id=target.scene_id, layer_id=target.layer_id,
                         item_index=clip.result_item_index,
@@ -117,5 +122,6 @@ class SaveStoreMixin:
             data.update(stage='ready_for_editor', favorite_replacements=tuple(x.model_dump() for x in history),
                         asset_save={**s.model_dump(), 'state': 'unchanged_verified' if unchanged else 'saved_verified',
                             'verified_version': verified_version, 'verified_fingerprint': fingerprint,
-                            'checked_at': checked, 'error_code': None, 'read_error_code': None})
+                            'checked_at': checked, 'error_code': None, 'read_error_code': None,
+                            'market_close_unverified': False})
         return self.get(run_id)

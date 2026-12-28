@@ -138,3 +138,27 @@ export function assetSummary(run: InfoXRun | null): AssetSummary | null {
     saveLabel: run.asset_save && run.asset_save.state !== 'not_started' ? saveLabels[run.asset_save.state] ?? '저장 기록 확인 필요' : null,
   }
 }
+export function marketCloseWarning(run?: InfoXRun | null): string {
+  if (!run?.snapshot.market_close_date) return ''
+  const plan = run.replacement_plan
+  const markets = plan?.market_close_issues?.map(market => market === 'KOSPI' ? '코스피' : '코스닥').join('·')
+  if (plan?.error_code === 'market_close_unavailable') {
+    return `1장면에 사용할 ${markets || '코스피·코스닥'} 종가 영상을 찾거나 확인하지 못했습니다. InfoX에서 배치를 확인해 주세요.`
+  }
+  if (run.asset_save?.error_code === 'market_close_unavailable') {
+    return '1장면에 사용할 코스피·코스닥 종가 영상을 저장 전에 다시 확인하지 못했습니다.'
+  }
+  if (run.asset_save?.market_close_unverified || run.asset_save?.error_code === 'market_close_unverified') {
+    return '서버에서 1장면의 코스피·코스닥 종가 영상 배치를 확인하지 못했습니다. InfoX에서 두 레이어를 확인해 주세요.'
+  }
+  if (plan?.error_code === 'market_close_layout' || (run.asset_audit?.state === 'needs_attention'
+      && run.asset_audit.issues.some(issue => issue.scene_index === 0))) {
+    return '1장면의 코스피·코스닥 종가 영상을 배치할 두 레이어를 확인하지 못했습니다. InfoX에서 빈 레이어나 대체 이미지를 확인해 주세요.'
+  }
+  if ((plan?.state === 'needs_attention' || run.asset_save?.state === 'needs_attention')
+      && run.asset_audit?.items.some(item => item.scene_index === 0
+        && (item.reference.kind !== 'video' || item.reason === 'reference_incomplete'))) {
+    return '1장면의 코스피·코스닥 종가 영상 배치를 확인하지 못했습니다. InfoX에서 빈 레이어나 대체 이미지를 확인해 주세요.'
+  }
+  return ''
+}

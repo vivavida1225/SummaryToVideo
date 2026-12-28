@@ -13,7 +13,7 @@ import InfoXPublishing from './components/InfoXPublishing.vue'
 import InfoXStep from './components/InfoXStep.vue'
 import { EditorNavigation, editorEligible, editorUrl, manualReviewAvailable } from './infoxEditor'
 import { assetSummary, currentStep, infoxActiveStages, infoxSteps, productionProgress, publicationProgress, runTracking,
-  stepStatusLabels, type InfoxStep, type InfoxStepKey } from './infoxFlow'
+  marketCloseWarning, stepStatusLabels, type InfoxStep, type InfoxStepKey } from './infoxFlow'
 import { PublishingControl, formatPublishMetadata, publishErrors, publishStages } from './infoxPublishing'
 import { DEFAULT_INFOX_TITLE_TEMPLATE, formatInfoxTitle, validInfoxTitleTemplate } from './infoxTitle'
 import type { InfoXPrepareInput, InfoXRun, Job, SessionInfo, SourceFile } from './types'
@@ -142,7 +142,7 @@ const infoxStageLabels: Record<string, string> = {
   generating: '시안 제작 중 · 현재 작업의 완료 신호 대기', checking_draft: '완료 신호 수신 · 대본·음성·자막 확인 중',
   draft_ready: '시안 준비 확인 · 에셋 검사를 시작할 수 있습니다.',
   auditing_assets: '장면별 배치 구조 확인 중', assets_audited: '장면별 배치 구조 확인 완료',
-  selecting_favorites: '즐겨찾기 후보와 로컬 교체 계획 확인 중', replacement_planned: '로컬 교체 계획 준비 · 서버 저장 전',
+  selecting_favorites: '장면별 영상 후보와 배치안 확인 중', replacement_planned: '로컬 교체 계획 준비 · 서버 저장 전',
   replacing_assets: '최신 상태와 교체 대상 확인 중', saving_assets: 'InfoX 편집 데이터 저장 중',
   verifying_assets: '서버 재조회 · 적용과 보존 검증 중', ready_for_editor: '서버 데이터 검증 완료 · 수동 편집기 확인 가능',
   needs_attention: '확인이 필요합니다. 기존 실행 상태를 확인하세요.', failed: '제작 실패가 확인되었습니다.',
@@ -740,7 +740,7 @@ async function loadMyasset(startup = false) {
     await nextTick()
     if (disposed) return
     pageError.value = ''
-    await submitJob({ html: source.html }, model, transcribeNumbersForJob)
+    await submitJob({ html: source.html, source_date: source.base_date }, model, transcribeNumbersForJob)
   } catch (error) {
     if (!disposed) sourceError.value = friendlyError(error)
   } finally {
@@ -749,7 +749,7 @@ async function loadMyasset(startup = false) {
   }
 }
 
-async function submitJob(source: { html: string } | { file_path: string }, model: string,
+async function submitJob(source: { html: string; source_date?: string } | { file_path: string }, model: string,
                          transcribeNumbersForJob: boolean): Promise<void> {
   try {
     const created = await api.createJob({ ...source, model, transcribe_numbers: transcribeNumbersForJob })
@@ -894,7 +894,9 @@ const infoxManualActions = computed<InfoxAction[]>(() => {
   if (unsaved && run.asset_audit?.state === 'completed' && run.snapshot.settings.auto_replace && !run.requires_reconciliation &&
       (['assets_audited', 'replacement_planned', 'needs_attention'].includes(run.stage) || (run.stage === 'selecting_favorites' && !run.tracking_active))) {
     actions.push({ key: 'plan', disabled: tracked, run: planInfox,
-      label: !run.replacement_plan || run.replacement_plan.state === 'not_started' ? '즐겨찾기 교체 계획 만들기' : '고정한 교체 계획 다시 확인' })
+      label: !run.replacement_plan || run.replacement_plan.state === 'not_started'
+        ? (run.snapshot.market_close_date ? '영상 배치안 만들기' : '즐겨찾기 교체 계획 만들기')
+        : (run.snapshot.market_close_date ? '영상 배치안 다시 확인' : '고정한 교체 계획 다시 확인') })
   }
   if (unsaved && run.tracking?.completion_seen && !run.requires_reconciliation &&
       (['draft_ready', 'assets_audited', 'replacement_planned', 'needs_attention'].includes(run.stage) || (run.stage === 'auditing_assets' && !run.tracking_active))) {
@@ -999,12 +1001,16 @@ const scenePlan = computed(() => {
   const plan = infoxRun.value?.replacement_plan
   return plan?.policy?.reuse_policy === 'scene_favorites_v1' ? plan : null
 })
+const openingWarning = computed(() => marketCloseWarning(infoxRun.value))
 const sceneSummary = computed(() => {
   const plan = scenePlan.value
   if (!plan) return undefined
-  if (!infoxRun.value?.snapshot.settings.auto_replace) return '자동 배치 사용 안 함'
-  const count = plan.selections.reduce((sum, item) => sum + (item.clips?.length ?? 0), 0)
-  return count ? `1장면 유지 · ${plan.selections.length}개 장면 · 즐겨찾기 ${count}개 배치안` : '장면별 즐겨찾기 배치'
+  if (openingWarning.value) return '1장면 종가 영상 확인 필요'
+  const opening = plan.market_close?.length ? '1장면 코스피·코스닥 종가' : ''
+  const favorites = plan.selections.filter(item => item.target.scene_index > 0)
+  const count = favorites.reduce((sum, item) => sum + (item.clips?.length ?? 0), 0)
+  return [opening, count ? `${favorites.length}개 장면 · 즐겨찾기 ${count}개 배치안` : '']
+    .filter(Boolean).join(' · ') || '장면별 즐겨찾기 배치'
 })
 const infoxSummaries = computed<Partial<Record<InfoxStepKey, string>>>(() => {
   const run = infoxRun.value
@@ -1313,8 +1319,15 @@ const infoxEditorStatusVisible = computed(() => !!editorAttempt.value || !!edito
               </InfoXStep>
 
               <InfoXStep :step="infoxStep.produce" :current="infoxCurrent.key === 'produce'" :summary="infoxSummaries.produce"
-                :force-open="!!scenePlan?.selections.length && infoxRun?.review_mode !== 'manual_review'">
+                :force-open="!!openingWarning || (!!scenePlan?.selections.length && infoxRun?.review_mode !== 'manual_review')">
                 <template v-if="infoxRun">
+                  <p v-if="openingWarning" class="inline-error" role="alert">{{ openingWarning }}</p>
+                  <div v-if="scenePlan?.market_close?.length" class="infox-asset-audit">
+                    <h4>1장면 종가 영상</h4>
+                    <ol>
+                      <li v-for="{ candidate } in scenePlan.market_close" :key="candidate.market">{{ candidate.title }}</li>
+                    </ol>
+                  </div>
                   <p v-if="infoxTrackingError" class="inline-error">{{ infoxTrackingError }}</p>
                   <p v-if="infoxRun.requires_reconciliation" class="inline-error">접수 여부 확인이 필요합니다. 기존 실행은 다시 전송하지 않습니다.</p>
                   <p v-if="infoxRun.tracking?.progress != null && infoxActiveStages.has(infoxRun.stage) && !infoxRun.tracking.completion_seen">완료 판정은 작업 이벤트와 결과 검증을 기다립니다.</p>
@@ -1335,7 +1348,7 @@ const infoxEditorStatusVisible = computed(() => !!editorAttempt.value || !!edito
                       {{ issue.scene_index != null ? (issue.scene_index + 1) + '장면' : '' }} {{ issue.code }}
                     </span>
                   </p>
-                  <p v-if="!infoxRun.snapshot.settings.auto_replace">이 전송본은 자동 배치를 사용하지 않습니다.</p>
+                  <p v-if="!infoxRun.snapshot.settings.auto_replace">이 전송본은 즐겨찾기 영상 자동 배치를 사용하지 않습니다.</p>
                   <InfoXAssetSave v-if="infoxRun.asset_save" :save="infoxRun.asset_save" />
                   <div v-if="infoxSecondary.length" class="infox-actions">
                     <button v-for="action in infoxSecondary" :key="action.key" type="button" class="ghost-button"

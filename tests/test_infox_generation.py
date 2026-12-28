@@ -16,12 +16,17 @@ from backend.jobs import JobManager
 from backend.config import Settings
 
 
-def prepared(root, *, auto_replace=True):
+def prepared(root, *, auto_replace=True, market_close=False):
     seed(root)
     store = RunStore(root)
     data = payload()
     data.setdefault('settings', {})['auto_replace'] = auto_replace
     record, _ = RunService(JobManager(Settings(root)), store).prepare(JOB_ID, PrepareRunInput(**data))
+    if not market_close:
+        # These fixtures represent drafts recorded before the two opening slots were required.
+        with store._edit(record.id, record.version) as (_, data):
+            data['snapshot'].pop('market_close_date')
+        record = store.get(record.id)
     return store, record
 
 
@@ -337,12 +342,28 @@ def test_manager_never_claims_complete_on_failure_or_missing_event(tmp_path, fai
 def test_start_api_is_guarded_and_background_run_can_be_polled(tmp_path):
     import time
     from tests.test_api import client, auth
+    from tests.test_infox_market_close import market_asset, recorded_slot
+
+    class OpeningClient(FakeClient):
+        async def video_state(self, video_id):
+            state = await super().video_state(video_id)
+            if not self.saved:
+                layers = state['video']['scenes'][0]['rootShape']['layers']
+                layers['second'] = layers['media']
+                layers['media'] = recorded_slot(market_asset('KOSPI'))
+                layers['ROOT']['child'].append('second')
+            return state
+
+        async def search_market_close(self, market, market_date, *, skip=0):
+            assert market_date == '2026-11-02'
+            return {'items': [market_asset(market)], 'total': 1, 'skip': skip, 'limit': 50}
+
     seed(tmp_path)
     with client(tmp_path) as c:
         headers = auth(c)
         r = c.post(f'/api/jobs/{JOB_ID}/infox-runs', headers=headers, json=payload()).json()
         manager = c.app.state.infox_manager
-        fake = FakeClient(manager.store, manager.store.get(r['id']))
+        fake = OpeningClient(manager.store, manager.store.get(r['id']))
         manager.client_factory = lambda: fake
         url = f'/api/infox-runs/{r["id"]}/start'
         assert c.post(url).status_code == 403
@@ -351,10 +372,11 @@ def test_start_api_is_guarded_and_background_run_can_be_polled(tmp_path):
         assert c.post(url, headers=headers).status_code == 202
         for _ in range(100):
             result = c.get(f'/api/infox-runs/{r["id"]}', headers=headers).json()
-            if result['stage'] == 'ready_for_editor': break
+            if result['stage'] in ('ready_for_editor', 'needs_attention', 'failed'): break
             time.sleep(.01)
         assert result['stage'] == 'ready_for_editor'
         assert result['asset_save']['state'] == 'saved_verified'
+        assert [p['candidate']['market'] for p in result['replacement_plan']['market_close']] == ['KOSPI', 'KOSDAQ']
         assert result['editor_url'].endswith('/video-1?chatboxView=script')
         assert fake.calls == ['project', 'generation']
 

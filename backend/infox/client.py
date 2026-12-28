@@ -331,11 +331,19 @@ class InfoXClient:
 
     async def search_favorites(self, *, search: str = '반도체', source: str = 'video',
                                skip: int = 0, limit: int = 50, date_from: str | None = None) -> dict:
+        return await self._search_video(source, search, skip, limit, date_from, favorites_only=True)
+
+    async def search_market_close(self, market: str, market_date: str, *, skip: int = 0) -> dict:
+        if market not in ('KOSPI', 'KOSDAQ'):
+            raise InfoXError('configuration_error')
+        return await self._search_video('video', market, skip, 50, market_date, favorites_only=False)
+
+    async def _search_video(self, source, search, skip, limit, date_from, *, favorites_only):
         if (source not in ('video', 'uservideo') or not isinstance(search, str) or (search != '' and not search.strip())
                 or type(skip) is not int or skip < 0 or type(limit) is not int or not 1 <= limit <= 50):
             raise InfoXError('configuration_error')
         body = {'skip': skip, 'limit': limit, 'search': search, 'include_politics': search == '',
-                'sort_by': 'relevance', 'search_mode': 'relevance', 'favorites_only': True}
+                'sort_by': 'relevance', 'search_mode': 'relevance', 'favorites_only': favorites_only}
         if date_from is not None:
             try:
                 body['date_from'] = date.fromisoformat(date_from).isoformat()
@@ -344,7 +352,8 @@ class InfoXClient:
         result = await self._read('POST', f'/infomaxai/recommand/{source}', body=body)
         if (not isinstance(result.get('items'), list)
                 or any(type(result.get(key)) is not int or result[key] < 0 for key in ('total', 'skip', 'limit'))
-                or any(not isinstance(item, dict) or item.get('is_favorite') is not True for item in result['items'])):
+                or any(not isinstance(item, dict) or (favorites_only and item.get('is_favorite') is not True)
+                       for item in result['items'])):
             raise InfoXError('invalid_response')
         return result
 

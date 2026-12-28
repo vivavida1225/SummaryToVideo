@@ -19,6 +19,8 @@ const errors: Record<string, string> = {
   save_rejected: '저장 요청이 거절되었습니다. 현재 서버 상태를 확인하세요.',
   save_unconfirmed: '저장 적용을 확인하지 못했습니다. 같은 영상의 서버 상태부터 확인해야 합니다.',
   verification_failed: '저장 응답 뒤 서버의 적용·보존 결과가 제안본과 일치하지 않습니다.',
+  market_close_unavailable: '1장면의 종가 영상 확인이 필요합니다.',
+  market_close_unverified: '1장면의 종가 영상 배치를 확인해 주세요.',
   authentication_required: 'InfoX 백엔드 인증 설정을 확인하세요.',
   read_failed: '서버 조회를 완료하지 못했습니다. 보관한 저장 기록을 유지합니다.',
 }

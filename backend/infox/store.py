@@ -13,7 +13,7 @@ from pydantic import ValidationError
 
 from .run_models import Receipt, RunError, RunRecord, Tracking, now
 from .asset_models import AssetAudit
-from .plan_models import PreservationChecks, ReplacementPlan, ReplacementChoice, SearchEvidence, plan_targets
+from .plan_models import MarketClosePlacement, PreservationChecks, ReplacementPlan, ReplacementChoice, SearchEvidence, validate_selection_targets
 from .save_store import SaveStoreMixin
 from .editor import EditorStoreMixin
 
@@ -115,25 +115,24 @@ class RunStore(SaveStoreMixin, EditorStoreMixin):
                 raise RunError('audit_required')
             data.update(stage='selecting_favorites',replacement_plan={**record.replacement_plan.model_dump(),
                 'state':'selecting','error_code':None,'error_scene':None,'checks':PreservationChecks().model_dump(),
-                'result_fingerprint':None,'checked_at':None})
+                'result_fingerprint':None,'checked_at':None,'market_close_issues':()})
         return self.get(run_id)
 
     def freeze_choices(self, run_id: str, choices: tuple[ReplacementChoice,...], *, source_fingerprint: str,
-                       source_version: str, evidence: SearchEvidence, expected_version: int) -> RunRecord:
+                       source_version: str, evidence: SearchEvidence | None, expected_version: int,
+                       market_close: tuple[MarketClosePlacement, ...] = ()) -> RunRecord:
         with self._edit(run_id, expected_version) as (record,data):
             if record.stage!='selecting_favorites' or record.replacement_plan.state not in ('selecting','selected'):
                 raise RunError('invalid_stage')
             previous=record.replacement_plan
-            targets = plan_targets(previous.policy, record.asset_audit, len(record.snapshot.scenes))
-            if (not choices or tuple(choice.target for choice in choices) != targets
-                    or any(bool(choice.topics) != previous.policy.by_scene for choice in choices)):
+            if not choices or not validate_selection_targets(record, choices, market_close):
                 raise RunError('invalid_selection')
             if previous.selections and (previous.selections!=choices or previous.source_fingerprint!=source_fingerprint
-                                        or previous.source_version!=source_version):
+                                        or previous.source_version!=source_version or previous.market_close != market_close):
                 raise RunError('selection_conflict')
             data['replacement_plan']=ReplacementPlan(state='selected',policy=previous.policy,
                 source_version=source_version,source_fingerprint=source_fingerprint,selections=choices,
-                search_evidence=evidence).model_dump()
+                search_evidence=evidence, market_close=market_close).model_dump()
         return self.get(run_id)
 
     def record_plan(self, run_id: str, plan: ReplacementPlan, *, expected_version: int) -> RunRecord:
@@ -142,8 +141,11 @@ class RunStore(SaveStoreMixin, EditorStoreMixin):
         with self._edit(run_id, expected_version) as (record,data):
             if record.stage!='selecting_favorites' or record.replacement_plan.state not in ('selecting','selected'):
                 raise RunError('invalid_stage')
-            if plan.selections!=record.replacement_plan.selections:
+            if (plan.selections != record.replacement_plan.selections
+                    or (record.replacement_plan.selections and plan.market_close != record.replacement_plan.market_close)):
                 raise RunError('selection_conflict')
+            if plan.state in ('ready', 'not_needed') and not validate_selection_targets(record, plan.selections, plan.market_close):
+                raise RunError('invalid_selection')
             data.update(stage='replacement_planned' if plan.state=='ready' else 'assets_audited'
                         if plan.state in ('not_needed','disabled') else 'needs_attention',replacement_plan=plan.model_dump())
         return self.get(run_id)

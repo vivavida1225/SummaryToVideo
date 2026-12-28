@@ -11,8 +11,8 @@ from tests.test_infox_generation import prepared, draft
 from tests.test_api import auth, client
 
 
-def ready_run(root, *, legacy=True):
-    store, r = prepared(root)
+def ready_run(root, *, legacy=True, market_close=False, auto_replace=True):
+    store, r = prepared(root, market_close=market_close, auto_replace=auto_replace)
     if legacy:
         # Existing company-replacement and recovery fixtures exercise persisted runs.
         with store._edit(r.id, r.version) as (_, data):

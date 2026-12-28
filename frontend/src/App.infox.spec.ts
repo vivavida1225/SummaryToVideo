@@ -55,10 +55,11 @@ it('2단계 경고를 보존하고 수기 전환 후 확인한 최신 영상으�
   sessionStorage.clear(); localStorage.clear(); sessionStorage.setItem('market-compressor.job-id', 'job-1')
   const tab = fakeTab()
   vi.spyOn(window, 'open').mockReturnValue(tab as never)
-  let current: Record<string, unknown> = makeRun({ stage:'needs_attention', version:7, review_mode:'automatic', video_id:'video-1',
+  const snapshot = { ...makeRun().snapshot, market_close_date: '2026-11-09' }
+  let current: Record<string, unknown> = makeRun({ snapshot, stage:'needs_attention', version:7, review_mode:'automatic', video_id:'video-1',
     task_id:'task-1', tracking_active:false, can_enter_manual_review:true, can_open_editor:false,
     can_prepare_publication:false, tracking:{completion_seen:true,task_status:'completed',progress:100},
-    replacement_plan:{state:'needs_attention',error_code:'source_changed',selections:[]} })
+    replacement_plan:{state:'needs_attention',error_code:'market_close_unavailable',market_close_issues:['KOSDAQ'],selections:[]} })
   let posted: Record<string, unknown> | undefined
   const { posts } = install((p, init) => {
     if(p === '/api/jobs/job-1') return json(makeJob())
@@ -88,6 +89,8 @@ it('2단계 경고를 보존하고 수기 전환 후 확인한 최신 영상으�
   const view=render(App)
   try {
     const panel=await screen.findByRole('complementary',{name:'InfoX 현재 상태와 다음 행동'})
+    expect(await within(screen.getByRole('region',{name:'자동 제작·검사'})).findByRole('alert'))
+      .toHaveTextContent('1장면에 사용할 코스닥 종가 영상을 찾거나 확인하지 못했습니다.')
     const open=await within(panel).findByRole('button',{name:'InfoX에서 검토·수정'})
     expect(within(panel).queryByRole('link',{name:'InfoX 편집 화면 수동 열기'})).not.toBeInTheDocument()
     expect(screen.getByRole('region',{name:'InfoX 수기 검토·수정·게시'})).toHaveAttribute('data-current','true')
@@ -103,7 +106,7 @@ it('2단계 경고를 보존하고 수기 전환 후 확인한 최신 영상으�
     expect(screen.getByRole('region',{name:'자동 제작·검사'})).toHaveAttribute('data-status','attention')
     expect(posts.some(p=>p.endsWith('/start') || p.endsWith('/save-assets'))).toBe(false)
   } finally { view.unmount(); vi.unstubAllGlobals(); vi.restoreAllMocks() }
-})
+}, 15000)
 
 describe('InfoX 통합 제작 시작', { timeout: 15000 }, () => {
   beforeEach(() => {

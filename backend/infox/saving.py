@@ -9,7 +9,8 @@ from urllib.parse import urlsplit, urlunsplit
 from .assets import audit_assets
 from .errors import InfoXError
 from .favorites import collect_favorites, choose_favorite
-from .plan_models import PlanError, plan_targets
+from .plan_models import FavoriteCandidate, PlanError, validate_selection_targets
+from .market_close import resolve_market_close, verify_market_close
 from .replacement import apply_replacements, make_choices, state_fingerprint, validate_replacements, _ephemeral
 from .run_models import RunError
 from .sequences import choice_clips
@@ -71,7 +72,8 @@ def save_body(state):
 def _error_code(error):
     if isinstance(error, PlanError):
         return error.code if error.code in ('source_changed', 'draft_changed', 'selection_unavailable',
-                                            'context_invalid', 'transform_invalid') else 'selection_unavailable'
+                                            'context_invalid', 'transform_invalid', 'market_close_unavailable',
+                                            'market_close_unverified') else 'selection_unavailable'
     if isinstance(error, InfoXError) and error.code in ('auth_expired', 'permission_denied', 'configuration_error'):
         return 'authentication_required'
     return 'read_failed'
@@ -99,6 +101,7 @@ def _record_outcome(store, claimed, outcome, response_version=None, *, write_err
 async def _verify_saved(store, client, r, failure=None):
     """Also handles crash/unknown/rejected: only inspect, never replay a POST."""
     state = await client.video_state(r.video_id)
+    market_close_verified = verify_market_close(state, r.replacement_plan.market_close)
     try:
         version = remote_version(state.get('updated_at'))
         # Plan hashes include the source's exact timestamp spelling. Ignore only
@@ -107,7 +110,7 @@ async def _verify_saved(store, client, r, failure=None):
         fingerprint = state_fingerprint(content)
         url_fingerprint = url_reference_fingerprint(state)
         _verify_candidate_urls(state, r.replacement_plan.selections)
-        matches = (fingerprint == r.replacement_plan.result_fingerprint and verify_draft(r, state).ready
+        matches = (market_close_verified and fingerprint == r.replacement_plan.result_fingerprint and verify_draft(r, state).ready
                    and url_fingerprint == r.asset_save.result_url_fingerprint
                    and datetime.fromisoformat(version) > datetime.fromisoformat(r.asset_save.request_version)
                    and (r.asset_save.response_version is None
@@ -117,9 +120,10 @@ async def _verify_saved(store, client, r, failure=None):
     if matches:
         return store.finish_save(r.id, verified_version=version, fingerprint=fingerprint,
                                  url_fingerprint=url_fingerprint, expected_version=r.version)
-    code = r.asset_save.write_error_code or failure or ('verification_failed' if r.asset_save.receipt_state == 'accepted'
+    verification_code = 'verification_failed' if market_close_verified else 'market_close_unverified'
+    code = r.asset_save.write_error_code or failure or (verification_code if r.asset_save.receipt_state == 'accepted'
                        else 'save_rejected' if r.asset_save.receipt_state == 'rejected' else 'save_unconfirmed')
-    return store.fail_save(r.id, code, expected_version=r.version)
+    return store.fail_save(r.id, code, expected_version=r.version, market_close_unverified=not market_close_verified)
 
 
 async def save_plan(store, client, r):
@@ -140,24 +144,29 @@ async def save_plan(store, client, r):
                              verified_replacements=r.favorite_replacements, policy=r.asset_audit.policy)
         if fresh.state != 'completed' or fresh.items != r.asset_audit.items or fresh.blocking_issues:
             raise PlanError('source_changed')
-        targets = () if p.policy.by_scene and not r.snapshot.settings.auto_replace else plan_targets(
-            p.policy, fresh, len(r.snapshot.scenes))
+        if not validate_selection_targets(r, p.selections, p.market_close):
+            raise PlanError('source_changed')
+        _, raw = await resolve_market_close(client, r, state)
         if p.state == 'not_needed':
-            if p.selections or targets or not validate_replacements(state, state, ()).ready:
+            if p.selections or not validate_replacements(state, state, ()).ready:
                 raise PlanError('source_changed')
+            if not verify_market_close(state, p.market_close):
+                raise PlanError('market_close_unverified')
             return store.finish_save(r.id, verified_version=state['updated_at'], fingerprint=state_fingerprint(state),
                                      expected_version=r.version)
         save_body(state)  # Check mapping before a request intent can be created.
-        favorites = await collect_favorites(client, policy=p.policy)
-        for candidate in {clip.candidate.key(): clip.candidate for choice in p.selections
-                          for clip in choice_clips(choice)}.values():
-            await choose_favorite(client, favorites, frozen=candidate, policy=p.policy)
-        if (tuple(c.target for c in p.selections) != targets
-                or any(bool(c.topics) != p.policy.by_scene for c in p.selections)):
-            raise PlanError('source_changed')
+        selected_favorites = {clip.candidate.key(): clip.candidate for choice in p.selections
+                              for clip in choice_clips(choice) if isinstance(clip.candidate, FavoriteCandidate)}
+        if selected_favorites:
+            favorites = await collect_favorites(client, policy=p.policy)
+            for candidate in selected_favorites.values():
+                await choose_favorite(client, favorites, frozen=candidate, policy=p.policy)
+            raw.update(favorites.raw)
         if not any(c.clips for c in p.selections) and make_choices(state, fresh, p.selections[0].candidate) != p.selections:
             raise PlanError('source_changed')
-        proposed = apply_replacements(state, p.selections, ephemeral=favorites.raw)
+        proposed = apply_replacements(state, p.selections, ephemeral=raw)
+        if not verify_market_close(proposed, p.market_close):
+            raise PlanError('market_close_unverified')
         if state_fingerprint(proposed) != p.result_fingerprint or not validate_replacements(state, proposed, p.selections).ready:
             raise PlanError('transform_invalid')
         body = save_body(proposed)

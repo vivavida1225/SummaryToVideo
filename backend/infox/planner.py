@@ -6,7 +6,8 @@ from .assets import audit_assets
 from .errors import InfoXError
 from .favorites import collect_favorites, choose_favorite, usable_favorites
 from .sequences import make_sequence_choices, choice_clips
-from .plan_models import PlanError, PreservationChecks, ReplacementPlan, plan_targets
+from .plan_models import FavoriteCandidate, PlanError, PreservationChecks, ReplacementPlan, plan_targets
+from .market_close import market_close_choices, resolve_market_close, verify_market_close
 from .scene_favorites import make_scene_choices
 from .replacement import apply_replacements, make_choices, state_fingerprint, validate_replacements
 from .tracking import verify_draft
@@ -34,38 +35,34 @@ async def prepare_plan(store,client,r):
         if previous.selections and (previous.source_version!=fresh.source_version or previous.source_fingerprint!=fingerprint):
             raise PlanError('source_changed')
         enabled = r.snapshot.settings.auto_replace
+        market_close, raw = await resolve_market_close(client, r, state)
+        opening_choices = market_close_choices(state, market_close)
         targets = () if previous.policy.by_scene and not enabled else plan_targets(
             previous.policy, fresh, len(r.snapshot.scenes))
-        if not targets:
-            result=ReplacementPlan(state='not_needed',policy=previous.policy,source_version=fresh.source_version,
-                source_fingerprint=fingerprint,result_fingerprint=fingerprint,
-                checks=validate_replacements(state,state,()),checked_at=_now())
-        elif not enabled:
+        if targets and not enabled:
             result=ReplacementPlan(state='disabled',policy=previous.policy,source_version=fresh.source_version,
                                    source_fingerprint=fingerprint,checked_at=_now())
         else:
-            favorites=await collect_favorites(client,policy=previous.policy)
-            if previous.selections:
-                candidates = {clip.candidate.key():clip.candidate for choice in previous.selections
-                              for clip in choice_clips(choice)}
-                for candidate in candidates.values():
-                    await choose_favorite(client,favorites,frozen=candidate,policy=previous.policy)
-                choices = previous.selections
-            elif previous.policy.by_scene:
-                choices = await make_scene_choices(state, targets, r.snapshot.scenes, favorites, client, previous.policy)
-            elif previous.policy.reuse_policy == 'random_six_second_sequence':
-                pool = await usable_favorites(client,favorites,policy=previous.policy)
-                choices = make_sequence_choices(state,fresh,pool)
-            else:
-                selected=await choose_favorite(client,favorites,policy=previous.policy)
-                choices=make_choices(state,fresh,selected)
-            r=store.freeze_choices(r.id,choices,source_fingerprint=fingerprint,source_version=fresh.source_version,
-                                   evidence=favorites.evidence,expected_version=r.version)
-            proposed=apply_replacements(state,choices,ephemeral=favorites.raw)
+            evidence = None
+            choices = opening_choices
+            if targets:
+                favorites = await collect_favorites(client, policy=previous.policy)
+                choices += await _favorite_choices(state, targets, r, fresh, client, favorites)
+                raw.update(favorites.raw)
+                evidence = favorites.evidence
+            if choices:
+                r = store.freeze_choices(r.id, choices, source_fingerprint=fingerprint,
+                    source_version=fresh.source_version, evidence=evidence, market_close=market_close,
+                    expected_version=r.version)
+            proposed=apply_replacements(state,choices,ephemeral=raw) if choices else state
             checks=validate_replacements(state,proposed,choices)
             if not checks.ready:
                 raise PlanError('transform_invalid')
-            result=ReplacementPlan(**{**r.replacement_plan.model_dump(),'state':'ready','checks':checks,
+            if not verify_market_close(proposed, market_close):
+                raise PlanError('market_close_layout', scene=1)
+            result=ReplacementPlan(**{**r.replacement_plan.model_dump(),
+                'state':'ready' if choices else 'not_needed','checks':checks,'market_close':market_close,
+                'source_version':fresh.source_version, 'source_fingerprint':fingerprint,
                 'result_fingerprint':state_fingerprint(proposed),'checked_at':_now(),'error_code':None})
     except InfoXError as error:
         code='authentication_required' if error.code in ('auth_expired','permission_denied','configuration_error') else 'read_failed'
@@ -74,6 +71,7 @@ async def prepare_plan(store,client,r):
     except PlanError as error:
         result=ReplacementPlan(**{**r.replacement_plan.model_dump(),'state':'needs_attention','error_code':error.code,
                                   'error_scene':error.scene,
+                                  'market_close_issues':error.markets,
                                   'checks':PreservationChecks(),'result_fingerprint':None,'checked_at':_now()})
     except RunError:
         raise
@@ -81,3 +79,20 @@ async def prepare_plan(store,client,r):
         result=ReplacementPlan(**{**r.replacement_plan.model_dump(),'state':'needs_attention','error_code':'read_failed',
                                   'checks':PreservationChecks(),'result_fingerprint':None,'checked_at':_now()})
     return store.record_plan(r.id,result,expected_version=r.version)
+
+
+async def _favorite_choices(state, targets, run, audit, client, favorites):
+    previous = run.replacement_plan
+    if previous.selections:
+        choices = tuple(c for c in previous.selections if isinstance(c.candidate, FavoriteCandidate))
+        candidates = {clip.candidate.key(): clip.candidate for choice in choices for clip in choice_clips(choice)}
+        for candidate in candidates.values():
+            await choose_favorite(client, favorites, frozen=candidate, policy=previous.policy)
+        return choices
+    if previous.policy.by_scene:
+        return await make_scene_choices(state, targets, run.snapshot.scenes, favorites, client, previous.policy)
+    if previous.policy.reuse_policy == 'random_six_second_sequence':
+        pool = await usable_favorites(client, favorites, policy=previous.policy)
+        return make_sequence_choices(state, audit, pool)
+    selected = await choose_favorite(client, favorites, policy=previous.policy)
+    return make_choices(state, audit, selected)

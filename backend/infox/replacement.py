@@ -11,8 +11,8 @@ import math
 from urllib.parse import unquote, urlsplit
 
 from .assets import _reference
-from .favorites import candidate_from_item
-from .plan_models import PlanError, PreservationChecks, ReplacementChoice
+from .favorites import candidate_from_item, video_candidate_fields
+from .plan_models import MarketCloseCandidate, PlanError, PreservationChecks, ReplacementChoice
 
 
 LAYOUT_KEYS = frozenset(('boxSize','position','rotate','rotation','objectFit','objectPosition','crop',
@@ -127,12 +127,12 @@ def slot_durations(kind, media, budget):
     return result
 
 
-def _target_node(state, target, *, whole_scene=False):
+def _target_node(state, target, *, whole_scene=False, market_close=False):
     try:
         scene=state['video']['scenes'][target.scene_index]
         if not target.scene_id or scene['id']!=target.scene_id:
             raise PlanError('source_changed')
-        if whole_scene and (target.scene_index == 0 or target.item_index not in (None, 0)):
+        if whole_scene and (market_close != (target.scene_index == 0) or target.item_index not in (None, 0)):
             raise PlanError('source_changed')
         if not whole_scene and target.verdict!='detected':
             raise PlanError('source_changed')
@@ -184,7 +184,11 @@ def _layout(media):
 
 def _ephemeral(candidate, raw):
     if raw is None: return {}
-    if candidate_from_item(raw)!=candidate:
+    if isinstance(candidate, MarketCloseCandidate):
+        actual = MarketCloseCandidate(**video_candidate_fields(raw), market=candidate.market)
+    else:
+        actual = candidate_from_item(raw)
+    if actual != candidate:
         raise PlanError('selection_unavailable')
     result={}
     for key,filename in (('segment_url_presigned',candidate.segment),('preview_presigned',candidate.thumbnail)):

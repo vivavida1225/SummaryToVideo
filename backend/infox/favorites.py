@@ -16,14 +16,17 @@ EXCLUDED_FAVORITE_KEYS = frozenset({
 
 
 def candidate_from_item(raw):
+    return FavoriteCandidate(**video_candidate_fields(raw), is_favorite=raw['is_favorite'])
+
+
+def video_candidate_fields(raw):
     title = raw.get('title', '')
     if not isinstance(title, str) or '://' in title or any(ord(c) < 32 for c in title):
         title = ''  # A display label, never a candidate eligibility filter.
-    return FavoriteCandidate(id=raw['id'], video_id=raw['videoId'], bucket=raw['bucket'],
+    return dict(id=raw['id'], video_id=raw['videoId'], bucket=raw['bucket'],
         segment=raw['segment'], thumbnail=raw['thumbnail'], frame_index=raw['frameIndex'],
         timestamp=raw['timestamp'], duration=raw['duration'], mime_type=raw['mime_type'],
-        width=raw['resolution_width'], height=raw['resolution_height'], title=title[:500],
-        is_favorite=raw['is_favorite'])
+        width=raw['resolution_width'], height=raw['resolution_height'], title=title[:500])
 
 
 @dataclass

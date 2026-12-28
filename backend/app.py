@@ -54,6 +54,7 @@ class ModelInput(BaseModel):
 class JobInput(ModelInput):
     html: str | None = Field(default=None, min_length=1, max_length=MAX_INPUT_BYTES)
     file_path: str | None = Field(default=None, min_length=1, max_length=1024)
+    source_date: date | None = None
     transcribe_numbers: bool = Field(default=False, strict=True)
 
     @model_validator(mode='after')
@@ -287,7 +288,7 @@ def create_app(settings: Settings | None = None, *, clipboard=None, compressor_f
             except (ValueError, OSError) as exc:
                 raise HTTPException(422, str(exc)) from None
         return manager.start(html=data.html, file_path=data.file_path, model=data.model,
-                             transcribe_numbers=data.transcribe_numbers)
+                             transcribe_numbers=data.transcribe_numbers, source_date=data.source_date)
 
     def find_job(job_id):
         try:
