@@ -412,10 +412,48 @@ def _find_hanja_issues(text: str) -> list[str]:
     return issues
 
 
+# Restrict review to explicit, adjacent restatements of a small count.
+_DAYS = '하루 이틀 사흘 나흘 닷새 엿새 이레 여드레 아흐레 열흘'.split()
+_COUNTS = {word: i for words in ('한 두 세 네 다섯 여섯 일곱 여덟 아홉 열'.split(),
+                                  list('일이삼사오육칠팔구십'), [str(n) for n in range(1, 11)])
+           for i, word in enumerate(words, 1)}
+_COUNT_TERM = re.compile(rf"({'|'.join(_COUNTS)})[ \t]*(거래일|영업일|개월|일|주|회|개)")
+_RESTATEMENT = re.compile(
+    rf"(?<![\w.,])(?P<first>{'|'.join(_DAYS)}|{_COUNT_TERM.pattern})(?:째)?(?:이|가)?[ \t]*"
+    rf"(?:아닌|아니라|아니고)[ \t]*,?[ \t]*(?P<second>{_COUNT_TERM.pattern})(?:째)?"
+    r"(?=$|[^\w]|[은는이가을를의도만간에로])"
+)
+
+
+def _count_key(term):
+    if term in _DAYS:
+        return _DAYS.index(term) + 1, '일'
+    number, unit = _COUNT_TERM.fullmatch(term).groups()
+    return _COUNTS[number], unit
+
+
+def _restatements(text):
+    for match in _RESTATEMENT.finditer(text):
+        first, second = match.group('first', 'second')
+        count, unit = _count_key(first)
+        other, target = _count_key(second)
+        if count == other and (unit == target or (unit == '일' and target in ('거래일', '영업일'))):
+            yield (count, unit, target), match
+
+
+def _number_correction_issues(response, serialized):
+    source = {key for key, _ in _restatements(serialized)}
+    return [f'장면 {scene}: 원문에 없는 수치 중복 정정 “{match.group()}”을 확인하세요.'
+            for scene, line in enumerate(response.splitlines(), 1)
+            for key, match in _restatements(line)
+            if key not in source and (key[1] == key[2] or match['first'] in _DAYS)]
+
+
 def validate_compressed(response: str, serialized: str, *, transcribe_numbers: bool = False) -> ValidatedText:
     index_triples(serialized)  # Invalid source cannot be repaired by rewriting the response.
     strength_issues = find_strength_issues(response, serialized)
-    issues = list(strength_issues)
+    correction_issues = _number_correction_issues(response, serialized)
+    issues = [*strength_issues, *correction_issues]
     numeric_review = False
     if transcribe_numbers:
         try:
@@ -455,5 +493,5 @@ def validate_compressed(response: str, serialized: str, *, transcribe_numbers: b
                               '(숫자·공백·문장부호 포함, 개행 제외).')
     if issues:
         raise ValidationError(issues, body_char_count=chars, text=body,
-                              requires_review=bool(strength_issues or hanja_issues) or numeric_review)
+                              requires_review=bool(strength_issues or hanja_issues or correction_issues) or numeric_review)
     return ValidatedText(body, chars, [])

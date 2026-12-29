@@ -370,3 +370,20 @@ def test_extra_number_before_the_exact_spoken_close_still_requires_review(compre
     with pytest.raises(ValidationError, match='최종 종가 위치') as caught:
         validate_compressed(draft, serialized, transcribe_numbers=True)
     assert caught.value.requires_review
+
+
+@pytest.mark.parametrize(('phrase', 'source', 'flag'), [
+    ('여드레째가 아닌 여덟 거래일', '8거래일 연속 상승', True),
+    ('사흘이 아니라 3거래일', '3거래일 연속 상승', True),
+    ('삼 개월이 아닌 세 개월', '3개월 연속 상승', True),
+    ('여드레째가 아닌 여덟 거래일', '8일이 아니라 8거래일 연속 상승', False),
+    ('여드레째가 아닌 여덟 거래일', '여드레째가 아닌 여덟 거래일 연속 상승', False),
+    ('여드레가 아닌 아홉 거래일', '9거래일 연속 상승', False),
+    ('두 달이 아닌 두 거래일', '2거래일 연속 상승', False),
+    ('여덟 거래일', '8거래일 연속 상승', False),
+    ('8거래일', '8거래일 연속 상승', False),
+    ('하락이 아닌 상승', '상승', False),
+])
+def test_numeric_correction_is_narrow_and_source_aware(phrase, source, flag):
+    from backend.validation import _number_correction_issues
+    assert bool(_number_correction_issues('안랩이 ' + phrase + ' 연속 상승했습니다.', source)) is flag

@@ -286,9 +286,21 @@ def audit_assets(state: dict, *, template_id: int, run_id: str, video_id: str,
                     items.append(AssetItem(scene_index=si, scene_id=scene_id, layer_id=lid, item_index=index,
                         reference=ref, verdict=verdict, reason=reason, hits=tuple(hits),
                         metadata_sources=tuple(dict.fromkeys(metadata_sources))))
+    # Layer traversal order can differ from the on-screen left/right order.
+    if policy.opening_slots != 'legacy' and sum(item.scene_index == 0 for item in items) == 2:
+        opening = scenes[0]['rootShape']['layers']
+        nodes = [opening[item.layer_id] for item in items[:2]]
+        positions = [node['props'].get('position') for node in nodes]
+        if positions != [None, None]:
+            xs = [pos.get('x') if isinstance(pos, dict) else None for pos in positions]
+            if (nodes[0].get('parent') != nodes[1].get('parent') or xs[0] == xs[1]
+                    or not all(type(x) in (int, float) and math.isfinite(x) for x in xs)):
+                issue('ambiguous_opening', 0)
+            elif xs[0] > xs[1]:
+                items[0], items[1] = items[1], items[0]
     if not items:
         issue('no_inspectable_assets')
-    partial = bool(blocking_asset_issues(issues))
+    partial = bool(blocking_asset_issues(issues, policy))
     return AssetAudit(state='needs_attention' if partial else 'completed',
         audited_at=datetime.now(timezone.utc).isoformat(), source_version=version, policy=policy,
         items=tuple(items), issues=tuple(issues), error_code='inspection_incomplete' if partial else None)

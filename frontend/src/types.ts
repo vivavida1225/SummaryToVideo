@@ -201,7 +201,18 @@ export interface InfoXReplacementPlan {
   error_code?: string | null
   market_close?: Array<{ candidate: { market: 'KOSPI' | 'KOSDAQ'; title: string } }>
   market_close_issues?: Array<'KOSPI' | 'KOSDAQ'>
-  policy?: { search: string; reuse_policy: string }
+  market_close_warning?: 'market_close_layout' | 'market_close_unavailable' | null
+  market_close_attempts?: Array<{
+    market: 'KOSPI' | 'KOSDAQ'
+    phase: 'plan' | 'save'
+    searched_at: string
+    result_count: number
+    matched_count: number
+    required_frames: number
+    candidates: Array<{ created_at: string | null; frames: number | null; reason: string }>
+    reason: string
+  }>
+  policy?: { search: string; reuse_policy: string; independent_market_close?: boolean }
   search_evidence?: { total: number; pages: number; search?: string } | null
   checks?: Record<string, boolean>
   selections: Array<{

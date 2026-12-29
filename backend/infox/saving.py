@@ -10,7 +10,7 @@ from .assets import audit_assets
 from .errors import InfoXError
 from .favorites import collect_favorites, choose_favorite
 from .plan_models import FavoriteCandidate, PlanError, validate_selection_targets
-from .market_close import resolve_market_close, verify_market_close
+from .market_close import check_opening, verify_market_close
 from .replacement import apply_replacements, make_choices, state_fingerprint, validate_replacements, _ephemeral
 from .run_models import RunError
 from .sequences import choice_clips
@@ -73,7 +73,7 @@ def _error_code(error):
     if isinstance(error, PlanError):
         return error.code if error.code in ('source_changed', 'draft_changed', 'selection_unavailable',
                                             'context_invalid', 'transform_invalid', 'market_close_unavailable',
-                                            'market_close_unverified') else 'selection_unavailable'
+                                            'market_close_unverified', 'authentication_required') else 'selection_unavailable'
     if isinstance(error, InfoXError) and error.code in ('auth_expired', 'permission_denied', 'configuration_error'):
         return 'authentication_required'
     return 'read_failed'
@@ -142,11 +142,17 @@ async def save_plan(store, client, r):
             raise PlanError('draft_changed')
         fresh = audit_assets(state, template_id=r.snapshot.settings.template_id, run_id=r.id, video_id=r.video_id,
                              verified_replacements=r.favorite_replacements, policy=r.asset_audit.policy)
-        if fresh.state != 'completed' or fresh.items != r.asset_audit.items or fresh.blocking_issues:
+        if (fresh.state != 'completed' or fresh.items != r.asset_audit.items
+                or fresh.issues != r.asset_audit.issues or fresh.blocking_issues):
             raise PlanError('source_changed')
         if not validate_selection_targets(r, p.selections, p.market_close):
             raise PlanError('source_changed')
-        _, raw = await resolve_market_close(client, r, state)
+        r, opening = await check_opening(store, client, r, state, phase='save')
+        if opening.error:
+            raise opening.error
+        p, raw = r.replacement_plan, opening.media
+        if not validate_selection_targets(r, p.selections, p.market_close):
+            raise PlanError('source_changed')
         if p.state == 'not_needed':
             if p.selections or not validate_replacements(state, state, ()).ready:
                 raise PlanError('source_changed')

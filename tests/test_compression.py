@@ -100,6 +100,7 @@ def test_source_expression_guidance_reaches_generation_and_automatic_repair(
     assert initial['source'] == repair['source'] == source
     assert repair['previous_response'] == draft
     for instructions in (initial['prompt'], repair['prompt'], repair['feedback']):
+        assert '여덟 거래일' in instructions and '원문에 없는 정정·대조' in instructions
         assert '[원문 표현 보존]' in instructions
         assert '핵심 용어·동사·수식어' in instructions
         assert '조사·존댓말 어미·문장 연결' in instructions
@@ -109,6 +110,25 @@ def test_source_expression_guidance_reaches_generation_and_automatic_repair(
     assert '치솟다' in initial['prompt'] and '치솟다' in repair['feedback']
     number_heading = '[수치 한국어 전사]' if transcribe_numbers else '[수치 표기 유지 - 한국어 전사 꺼짐]'
     assert number_heading in initial['prompt'] and number_heading in repair['feedback']
+
+
+@pytest.mark.parametrize('transcribe', [True, False])
+def test_number_correction_preserves_response_and_stops_even_when_short(tmp_path, serialized, transcribe):
+    prompt = tmp_path / 'prompt.txt'
+    prompt.write_text('Instructions', encoding='utf-8')
+    line = '안랩이 여드레째가 아닌 여덟 거래일 연속 상승했고, 엔키화이트햇 등 특징주는 단기 급등했습니다.'
+    raw = '<SCENE_BREAK>'.join(['시장입니다.', line, '업종입니다.', '수급입니다.', '보완합니다.'])
+    transport = Transport([raw])
+    runner = Compressor(prompt, [(1, 'fake')], transport=transport, transcribe_numbers=transcribe)
+    invalid, responses = [], []
+    with pytest.raises(ResponseValidationError) as caught:
+        asyncio.run(runner.run(serialized + '\n안랩 8거래일 연속 상승', lambda *a, **kw: None,
+                               lambda _, s: invalid.append(s), lambda _, s: responses.append(s)))
+    error = caught.value
+    assert error.requires_review and line in error.response
+    assert any('장면 2' in issue and '여드레째가 아닌 여덟 거래일' in issue for issue in error.validation_issues)
+    assert any('부족' in issue for issue in error.validation_issues)
+    assert len(transport.calls) == 1 and responses == invalid == [raw]
 
 
 def test_switches_models_without_waiting_on_429_and_server_error(tmp_path, serialized, compressed):

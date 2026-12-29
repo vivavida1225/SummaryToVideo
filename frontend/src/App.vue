@@ -1005,11 +1005,12 @@ const openingWarning = computed(() => marketCloseWarning(infoxRun.value))
 const sceneSummary = computed(() => {
   const plan = scenePlan.value
   if (!plan) return undefined
-  if (openingWarning.value) return '1장면 종가 영상 확인 필요'
-  const opening = plan.market_close?.length ? '1장면 코스피·코스닥 종가' : ''
+  const opening = openingWarning.value ? '1장면 종가 영상 확인 필요'
+    : plan.market_close?.length ? '1장면 코스피·코스닥 종가' : ''
   const favorites = plan.selections.filter(item => item.target.scene_index > 0)
   const count = favorites.reduce((sum, item) => sum + (item.clips?.length ?? 0), 0)
-  return [opening, count ? `${favorites.length}개 장면 · 즐겨찾기 ${count}개 배치안` : '']
+  const status = infoxRun.value?.asset_save?.state === 'saved_verified' ? '저장 완료' : '배치안'
+  return [opening, count ? `${favorites.length}개 장면 · 즐겨찾기 ${count}개 ${status}` : '']
     .filter(Boolean).join(' · ') || '장면별 즐겨찾기 배치'
 })
 const infoxSummaries = computed<Partial<Record<InfoxStepKey, string>>>(() => {

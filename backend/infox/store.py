@@ -13,7 +13,8 @@ from pydantic import ValidationError
 
 from .run_models import Receipt, RunError, RunRecord, Tracking, now
 from .asset_models import AssetAudit
-from .plan_models import MarketClosePlacement, PreservationChecks, ReplacementPlan, ReplacementChoice, SearchEvidence, validate_selection_targets
+from .plan_models import (FavoriteCandidate, MarketClosePlacement, PreservationChecks, ReplacementPlan,
+                          ReplacementChoice, SearchEvidence, independent_opening, validate_selection_targets)
 from .save_store import SaveStoreMixin
 from .editor import EditorStoreMixin
 
@@ -115,7 +116,29 @@ class RunStore(SaveStoreMixin, EditorStoreMixin):
                 raise RunError('audit_required')
             data.update(stage='selecting_favorites',replacement_plan={**record.replacement_plan.model_dump(),
                 'state':'selecting','error_code':None,'error_scene':None,'checks':PreservationChecks().model_dump(),
-                'result_fingerprint':None,'checked_at':None,'market_close_issues':()})
+                'result_fingerprint':None,'checked_at':None,
+                'market_close_issues':record.replacement_plan.market_close_issues if record.replacement_plan.market_close_warning else ()})
+        return self.get(run_id)
+
+    def record_market_check(self, run_id, *, attempts, warning, expected_version):
+        with self._edit(run_id, expected_version) as (r, data):
+            plan = r.replacement_plan
+            saving = r.stage == 'replacing_assets' and r.asset_save.state == 'checking_source'
+            if (not saving and r.stage != 'selecting_favorites') or r.asset_save.receipt_state != 'not_sent':
+                raise RunError('invalid_stage')
+            updated = data['replacement_plan']
+            updated['market_close_attempts'] = (*plan.market_close_attempts, *attempts)
+            if warning:
+                if not independent_opening(r) or warning.code not in ('market_close_layout', 'market_close_unavailable'):
+                    raise RunError('invalid_selection')
+                favorites = tuple(c for c in plan.selections if isinstance(c.candidate, FavoriteCandidate))
+                updated.update(market_close_warning=warning.code, market_close_issues=warning.markets,
+                               market_close=(), selections=favorites)
+                if saving:
+                    # Only the independently validated, precomputed alternative can replace the plan.
+                    if not favorites or not plan.favorites_fingerprint or plan.state != 'ready':
+                        raise RunError('invalid_selection')
+                    updated['result_fingerprint'] = plan.favorites_fingerprint
         return self.get(run_id)
 
     def freeze_choices(self, run_id: str, choices: tuple[ReplacementChoice,...], *, source_fingerprint: str,
@@ -132,7 +155,9 @@ class RunStore(SaveStoreMixin, EditorStoreMixin):
                 raise RunError('selection_conflict')
             data['replacement_plan']=ReplacementPlan(state='selected',policy=previous.policy,
                 source_version=source_version,source_fingerprint=source_fingerprint,selections=choices,
-                search_evidence=evidence, market_close=market_close).model_dump()
+                search_evidence=evidence, market_close=market_close,
+                market_close_attempts=previous.market_close_attempts,
+                market_close_warning=previous.market_close_warning, market_close_issues=previous.market_close_issues).model_dump()
         return self.get(run_id)
 
     def record_plan(self, run_id: str, plan: ReplacementPlan, *, expected_version: int) -> RunRecord:

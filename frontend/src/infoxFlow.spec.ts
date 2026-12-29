@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { assetSummary, currentStep, infoxSteps, productionProgress, publicationProgress } from './infoxFlow'
+import { assetSummary, currentStep, infoxSteps, marketCloseWarning, productionProgress, publicationProgress } from './infoxFlow'
 import type { InfoXRun, PublicationRecord } from './types'
 
 function publication(overrides: Partial<PublicationRecord> = {}): PublicationRecord {
@@ -19,6 +19,21 @@ const ready = run({ stage: 'ready_for_editor', video_id: 'video-1', asset_save: 
 const statuses = (input: Parameters<typeof infoxSteps>[0]) => infoxSteps(input).map(step => step.status)
 
 describe('InfoX step model', () => {
+  it('keeps opening warnings separate from verified favorites and manual review', () => {
+    const saved = run({ ...ready, snapshot: { ...ready.snapshot, market_close_date: '2026-12-29' },
+      review_mode: 'manual_review', replacement_plan: {
+        state: 'ready', selections: [], market_close_warning: 'market_close_unavailable',
+        market_close_issues: ['KOSPI'], market_close_attempts: ['empty', 'file_unavailable'].map(reason => ({
+          market: 'KOSPI', phase: 'save', searched_at: '2026-12-29T06:39:15Z',
+          required_frames: 501, result_count: 1, matched_count: 1, candidates: [], reason,
+        })),
+      } })
+    expect(marketCloseWarning(saved)).toContain('코스피 (영상 파일 접근 실패)')
+    expect(marketCloseWarning(saved)).not.toContain('검색 결과 없음')
+    const steps = infoxSteps({ run: saved, pending: false, publication: null })
+    expect(steps[1]?.status).toBe('attention')
+    expect(currentStep(steps).key).toBe('publish')
+  })
   it('keeps production warnings while manual review and publication advance independently', () => {
     const warning = run({ stage: 'needs_attention', video_id: 'video-1', tracking_active: false,
       can_enter_manual_review: true, can_open_editor: false, can_prepare_publication: false })

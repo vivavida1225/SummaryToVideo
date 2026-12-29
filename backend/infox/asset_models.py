@@ -11,6 +11,7 @@ class AuditModel(BaseModel):
 
 
 class AssetPolicy(AuditModel):
+    opening_slots: Literal['legacy', 'required', 'optional'] = 'legacy'
     inspect_companies: bool = True
     aliases: tuple[str, ...] = ('삼성전자', 'SK하이닉스', '삼성', 'SK', '하이닉스', '삼전닉스')
     supported_templates: tuple[int, ...] = (1786,)
@@ -68,13 +69,17 @@ class AssetIssue(AuditModel):
     layer_id: str | None = None
     code: Literal['unsupported_template', 'invalid_video', 'invalid_scenes', 'scene_id_missing',
         'invalid_graph', 'missing_layer', 'cycle_or_shared_layer', 'invalid_marker', 'unsupported_layer',
-        'invalid_media', 'invalid_bundle', 'inspection_limit', 'no_inspectable_assets', 'version_missing', 'metadata_unreadable']
+        'invalid_media', 'invalid_bundle', 'inspection_limit', 'no_inspectable_assets', 'version_missing',
+        'metadata_unreadable', 'ambiguous_opening']
 
 
-def blocking_asset_issues(issues):
+def blocking_asset_issues(issues, policy):
     # Unreadable descriptive metadata is informational under the user's policy.
-    # Structural, identity, version and traversal-budget failures still block.
-    return tuple(issue for issue in issues if issue.code != 'metadata_unreadable')
+    # Only local layer issues may be isolated. Graph, identity, version and budget failures still block.
+    local_media = {'missing_layer', 'invalid_marker', 'invalid_media', 'invalid_bundle', 'unsupported_layer',
+                   'ambiguous_opening'}
+    return tuple(issue for issue in issues if issue.code != 'metadata_unreadable'
+                 and not (policy.opening_slots == 'optional' and issue.scene_index == 0 and issue.code in local_media))
 
 
 class FavoriteReplacement(AuditModel):
@@ -112,7 +117,7 @@ class AssetAudit(AuditModel):
 
     @property
     def blocking_issues(self) -> tuple[AssetIssue, ...]:
-        return blocking_asset_issues(self.issues)
+        return blocking_asset_issues(self.issues, self.policy)
 
     @model_validator(mode='after')
     def complete_has_evidence(self):

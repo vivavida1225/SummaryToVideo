@@ -41,7 +41,10 @@ const errors: Record<string, string> = {
     <p v-if="plan.state === 'not_needed' && !plan.market_close?.length">1장면 기존 화면 유지</p>
     <template v-if="favorites.length">
       <h5>{{ saved ? '저장된 자동 배치안' : '즐겨찾기 배치안' }}</h5>
-      <p>즐겨찾기 {{ plan.search_evidence?.total }}개 · {{ favorites.length }}개 장면 · 영상 {{ allClips.length }}개 배치</p>
+      <p v-if="saved && plan.market_close_warning">
+        {{ favorites.length === 1 ? '2' : '2~' + (favorites.length + 1) }}장면 즐겨찾기 영상 {{ allClips.length }}개 자동 배치 및 저장 완료
+      </p>
+      <p v-else>즐겨찾기 {{ plan.search_evidence?.total }}개 · {{ favorites.length }}개 장면 · 영상 {{ allClips.length }}개 배치</p>
       <div v-if="!plan.market_close?.length" class="scene-row"><strong>1장면</strong><span>기존 화면 유지</span></div>
       <div v-for="choice in favorites" :key="choice.target.scene_index" class="scene-row">
         <strong>{{ choice.target.scene_index + 1 }}장면</strong>

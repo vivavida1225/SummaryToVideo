@@ -141,7 +141,7 @@ class InfoXClient:
             if self._token == rejected_token:
                 await self._refresh_locked()
 
-    async def _read(self, method: str, path: str, *, body: dict | None = None) -> dict:
+    async def _read(self, method: str, path: str, *, body: dict | None = None, retries: int = 2) -> dict:
         # Only these allowlisted read methods call this, including the search POST.
         await self.authenticate()
         refreshed = False
@@ -156,7 +156,7 @@ class InfoXClient:
                     await self._refresh_expired(rejected_token)
                     refreshed = True
                     continue
-                if error.code not in RETRYABLE or transient_failures == 2:
+                if error.code not in RETRYABLE or transient_failures >= retries:
                     raise
                 await asyncio.sleep(self._retry_delay * (2 ** transient_failures))
                 transient_failures += 1
@@ -349,7 +349,8 @@ class InfoXClient:
                 body['date_from'] = date.fromisoformat(date_from).isoformat()
             except (ValueError, TypeError):
                 raise InfoXError('configuration_error') from None
-        result = await self._read('POST', f'/infomaxai/recommand/{source}', body=body)
+        # The opening resolver owns its bounded retries, including empty pages.
+        result = await self._read('POST', f'/infomaxai/recommand/{source}', body=body, retries=2 if favorites_only else 0)
         if (not isinstance(result.get('items'), list)
                 or any(type(result.get(key)) is not int or result[key] < 0 for key in ('total', 'skip', 'limit'))
                 or any(not isinstance(item, dict) or (favorites_only and item.get('is_favorite') is not True)

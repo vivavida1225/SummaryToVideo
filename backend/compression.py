@@ -55,6 +55,12 @@ STRENGTH_PRESERVATION_CONTRACT = '''
 '''
 
 
+NUMBER_WORDING_CONTRACT = '''
+수치와 단위는 최종 독음이나 표기로 한 번만 쓴다. 독음을 고르는 과정이나 원문에 없는 정정·대조를 대본에 넣지 않는다.
+원문의 8거래일은 수치 전사를 켜면 “여덟 거래일”, 끄면 “8거래일”로 쓴다. 분량이 부족하면 원문에서 생략한 근거를 보충한다.
+'''
+
+
 OUTPUT_CONTRACT = '''
 [앱 출력 계약 — 5줄 낭독 대본]
 대본 전체에서 “치솟다”와 모든 활용형(예: 치솟았다, 치솟으며, 치솟는)을 사용하지 않는다.
@@ -91,7 +97,7 @@ OUTPUT_CONTRACT = '''
 수정 후 글자 수와 문장 수를 다시 확인한다. 분량을 채우기 위한 사실 추가·반복·의미 없는 수식어는 금지한다.
 입력 근거를 모두 활용해도 하한을 채울 수 없는 경우에만 사실 정확성을 분량보다 우선한다.
 최종 응답에는 <SCENE_BREAK>로 연결한 대본 5개 장면만 출력하며, 외부 조사나 도구 호출은 하지 않는다.
-''' + SOURCE_EXPRESSION_PRESERVATION_CONTRACT + STRENGTH_PRESERVATION_CONTRACT + HANJA_PROHIBITION_CONTRACT
+''' + NUMBER_WORDING_CONTRACT + SOURCE_EXPRESSION_PRESERVATION_CONTRACT + STRENGTH_PRESERVATION_CONTRACT + HANJA_PROHIBITION_CONTRACT
 
 
 TRANSCRIBE_NUMBERS_CONTRACT = '''
@@ -168,7 +174,7 @@ def _repair_feedback(error: ValidationError, raw: str) -> str:
 - 읽기 쉽게 만드는 작업은 원문의 핵심 표현을 유지하면서 조사·어미·문장 연결만 최소한으로 다듬는 것입니다. 고유명사를 발음대로 한글로 변환하지 마세요. 숫자는 수치 전사 계약에 따라 처리하세요.
 - 각 수치의 대상·기간·단위·범위를 최초 입력과 대조하세요. 전체 수출 금액을 반도체 수출 금액으로 바꾸는 등 전체와 부분을 혼동하지 마세요.
 - 이전 초안에 잘못된 약어·고유명사·수치 연결이 있어도 그대로 유지하지 말고 최초 입력 원문에 맞게 바로잡으세요.
-출력 직전 구분자 4개와 구분자 제외 글자 수를 다시 확인하세요.''' + SOURCE_EXPRESSION_PRESERVATION_CONTRACT + STRENGTH_PRESERVATION_CONTRACT + HANJA_PROHIBITION_CONTRACT
+출력 직전 구분자 4개와 구분자 제외 글자 수를 다시 확인하세요.''' + NUMBER_WORDING_CONTRACT + SOURCE_EXPRESSION_PRESERVATION_CONTRACT + STRENGTH_PRESERVATION_CONTRACT + HANJA_PROHIBITION_CONTRACT
 
 
 class Compressor:

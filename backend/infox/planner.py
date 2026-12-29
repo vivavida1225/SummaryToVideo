@@ -6,8 +6,8 @@ from .assets import audit_assets
 from .errors import InfoXError
 from .favorites import collect_favorites, choose_favorite, usable_favorites
 from .sequences import make_sequence_choices, choice_clips
-from .plan_models import FavoriteCandidate, PlanError, PreservationChecks, ReplacementPlan, plan_targets
-from .market_close import market_close_choices, resolve_market_close, verify_market_close
+from .plan_models import FavoriteCandidate, PlanError, PreservationChecks, ReplacementPlan, independent_opening, plan_targets
+from .market_close import check_opening, verify_market_close
 from .scene_favorites import make_scene_choices
 from .replacement import apply_replacements, make_choices, state_fingerprint, validate_replacements
 from .tracking import verify_draft
@@ -28,15 +28,17 @@ async def prepare_plan(store,client,r):
         fresh=audit_assets(state,template_id=r.snapshot.settings.template_id,run_id=r.id,video_id=r.video_id,
                            verified_replacements=r.favorite_replacements,policy=r.asset_audit.policy)
         if (fresh.state!='completed' or fresh.source_version!=r.asset_audit.source_version
-                or fresh.items!=r.asset_audit.items or fresh.blocking_issues):
+                or fresh.items!=r.asset_audit.items or fresh.issues!=r.asset_audit.issues or fresh.blocking_issues):
             raise PlanError('source_changed')
         fingerprint=state_fingerprint(state)
         previous=r.replacement_plan
         if previous.selections and (previous.source_version!=fresh.source_version or previous.source_fingerprint!=fingerprint):
             raise PlanError('source_changed')
         enabled = r.snapshot.settings.auto_replace
-        market_close, raw = await resolve_market_close(client, r, state)
-        opening_choices = market_close_choices(state, market_close)
+        r, opening = await check_opening(store, client, r, state, phase='plan')
+        if opening.error:
+            raise opening.error
+        market_close, raw = opening.placements, opening.media
         targets = () if previous.policy.by_scene and not enabled else plan_targets(
             previous.policy, fresh, len(r.snapshot.scenes))
         if targets and not enabled:
@@ -44,12 +46,17 @@ async def prepare_plan(store,client,r):
                                    source_fingerprint=fingerprint,checked_at=_now())
         else:
             evidence = None
-            choices = opening_choices
+            choices = opening.choices
+            favorites_fingerprint = None
             if targets:
                 favorites = await collect_favorites(client, policy=previous.policy)
-                choices += await _favorite_choices(state, targets, r, fresh, client, favorites)
+                later = await _favorite_choices(state, targets, r, fresh, client, favorites)
+                choices += later
                 raw.update(favorites.raw)
                 evidence = favorites.evidence
+                if independent_opening(r) and market_close:
+                    # apply_sequences independently validates the untouched opening and all selected clips.
+                    favorites_fingerprint = state_fingerprint(apply_replacements(state, later, ephemeral=favorites.raw))
             if choices:
                 r = store.freeze_choices(r.id, choices, source_fingerprint=fingerprint,
                     source_version=fresh.source_version, evidence=evidence, market_close=market_close,
@@ -62,6 +69,7 @@ async def prepare_plan(store,client,r):
                 raise PlanError('market_close_layout', scene=1)
             result=ReplacementPlan(**{**r.replacement_plan.model_dump(),
                 'state':'ready' if choices else 'not_needed','checks':checks,'market_close':market_close,
+                'favorites_fingerprint':favorites_fingerprint,
                 'source_version':fresh.source_version, 'source_fingerprint':fingerprint,
                 'result_fingerprint':state_fingerprint(proposed),'checked_at':_now(),'error_code':None})
     except InfoXError as error:
@@ -71,7 +79,7 @@ async def prepare_plan(store,client,r):
     except PlanError as error:
         result=ReplacementPlan(**{**r.replacement_plan.model_dump(),'state':'needs_attention','error_code':error.code,
                                   'error_scene':error.scene,
-                                  'market_close_issues':error.markets,
+                                  'market_close_issues':error.markets or r.replacement_plan.market_close_issues,
                                   'checks':PreservationChecks(),'result_fingerprint':None,'checked_at':_now()})
     except RunError:
         raise

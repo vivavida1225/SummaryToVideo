@@ -44,7 +44,7 @@ def review_capabilities(run, *, active=False):
 
 def warning_codes(run):
     return tuple(dict.fromkeys(code for code in (run.tracking.error_code, run.asset_audit.error_code,
-        run.replacement_plan.error_code, run.asset_save.error_code,
+        run.replacement_plan.error_code, run.replacement_plan.market_close_warning, run.asset_save.error_code,
         'market_close_unverified' if run.asset_save.market_close_unverified else None,
         *('draft_' + key for key, value in run.tracking.draft.model_dump().items() if not value),
         *('asset_issue:' + issue.code for issue in run.asset_audit.issues),

@@ -39,6 +39,7 @@ export function runTracking(run: InfoXRun): boolean {
 function produceStatus(run: InfoXRun): InfoxStepStatus {
   if (run.stage === 'failed') return 'failed'
   if (run.requires_reconciliation || run.stage === 'needs_attention') return 'attention'
+  if (run.stage === 'ready_for_editor' && run.replacement_plan?.market_close_warning) return 'attention'
   if (run.stage === 'ready_for_editor') return ['saved_verified', 'unchanged_verified'].includes(run.asset_save?.state ?? '') ? 'done' : 'attention'
   if (runTracking(run)) return 'active'
   if (run.stage === 'prepared') return 'waiting'
@@ -138,10 +139,28 @@ export function assetSummary(run: InfoXRun | null): AssetSummary | null {
     saveLabel: run.asset_save && run.asset_save.state !== 'not_started' ? saveLabels[run.asset_save.state] ?? '저장 기록 확인 필요' : null,
   }
 }
+const marketFailureReasons: Record<string, string> = {
+  empty: '검색 결과 없음', title_mismatch: '시장·기준일과 일치하는 제목 없음',
+  too_short: '영상 길이 부족', invalid_metadata: '영상 정보 오류', invalid_url: '파일 경로 확인 실패',
+  file_unavailable: '영상 파일 접근 실패', selection_changed: '기존 선택 영상 변경',
+  api_error: '검색 요청 실패', invalid_page: '검색 응답 오류',
+}
+
 export function marketCloseWarning(run?: InfoXRun | null): string {
   if (!run?.snapshot.market_close_date) return ''
   const plan = run.replacement_plan
   const markets = plan?.market_close_issues?.map(market => market === 'KOSPI' ? '코스피' : '코스닥').join('·')
+  if (plan?.market_close_warning) {
+    const issues = plan.market_close_issues?.map(market => {
+      const last = plan.market_close_attempts?.filter(attempt => attempt.market === market).at(-1)
+      const reason = last && marketFailureReasons[last.reason]
+      return (market === 'KOSPI' ? '코스피' : '코스닥') + (reason ? ` (${reason})` : '')
+    })
+    const cause = plan.market_close_warning === 'market_close_layout'
+      ? '종가 영상을 배치할 두 레이어를 확인하지 못했습니다.'
+      : `종가 영상 확인 실패 · ${issues?.join(' · ') || '코스피·코스닥'}`
+    return `1장면은 기존 화면을 유지했습니다. ${cause} InfoX에서 왼쪽 코스피와 오른쪽 코스닥을 확인해 주세요.`
+  }
   if (plan?.error_code === 'market_close_unavailable') {
     return `1장면에 사용할 ${markets || '코스피·코스닥'} 종가 영상을 찾거나 확인하지 못했습니다. InfoX에서 배치를 확인해 주세요.`
   }

@@ -58,7 +58,8 @@ class RunService:
                   for i, line in enumerate(re.split(r'\r\n|\r|\n', text), 1) if line.strip()]
         scenes = [s.model_copy(update={'scene_index': i}) for i, s in enumerate(scenes)]
         timestamp = now()
-        policy = SelectionPolicy(search='', reuse_policy='scene_favorites_v1', max_probes=100)
+        policy = SelectionPolicy(search='', reuse_policy='scene_favorites_v1', max_probes=100,
+                                 independent_market_close=True)
         settings = request.settings.model_copy(update={'replacement_search': policy.search})
         snapshot = Snapshot(job_id=job_id, revision=request.revision, text=text, text_sha256=text_hash(text),
             scenes=tuple(scenes), settings=settings, confirmed_at=timestamp,

@@ -23,6 +23,23 @@ from tests.test_api import Clipboard
 from tests.test_infox_generation import FakeClient, prepared
 
 
+class MissingKospiClient(FakeClient):
+    async def video_state(self, video_id):
+        from tests.test_infox_market_close import market_asset, recorded_slot
+        state = await super().video_state(video_id)
+        if not self.saved:
+            layers = state['video']['scenes'][0]['rootShape']['layers']
+            layers['second'] = layers['media']
+            layers['media'] = recorded_slot(market_asset('KOSDAQ'))
+            layers['ROOT']['child'].append('second')
+        return state
+
+    async def search_market_close(self, market, market_date, *, skip=0):
+        from tests.test_infox_market_close import market_asset
+        items = [market_asset(market)] if market == 'KOSDAQ' else []
+        return {'items': items, 'total': len(items), 'skip': skip, 'limit': 50}
+
+
 def app_socket(extension):
     if not extension:
         sock = socket.socket()
@@ -46,14 +63,16 @@ def scenario(playwright, root, mode, *, extension=None):
     with tempfile.TemporaryDirectory(prefix='infox-phase7-') as temporary:
         project = Path(temporary)
         shutil.copytree(root / 'frontend/dist', project / 'frontend/dist')
-        store, r = prepared(project, auto_replace=False)
+        warning = mode == 'opening_warning'
+        store, r = prepared(project, auto_replace=warning, market_close=warning)
         app = create_app(Settings(project), clipboard=Clipboard())
         app.state.manager.store.metadata(dict(id=r.snapshot.job_id, parent_id=None, state='completed', source='clipboard',
             created_at='2026-11-02T00:00:00Z', elapsed_seconds=1, attempt=1, max_attempts=1,
             key_number=None, retry_at=None, serialized='통제 원문', compressed=r.snapshot.text,
             scene_count=2, body_char_count=20, warnings=[], error=None, validation_issues=[],
             output_dir=f'outputs/{r.snapshot.job_id}', events=[], revision=2, edited_at='2026-11-02T01:00:00Z'))
-        fake = FakeClient(store, r, disconnect=True)
+        client_type = MissingKospiClient if warning else FakeClient
+        fake = client_type(store, r, disconnect=True)
         gate = threading.Event()
         original = fake.video_state
         async def gated(video_id):
@@ -212,18 +231,23 @@ def scenario(playwright, root, mode, *, extension=None):
                     }""", r.id)
                     assert not second['claimed']; other.close()
             gate.set()
-            def verified_unchanged(timeout=5000):
+            def verified_result(timeout=5000):
+                if warning:
+                    step = page.get_by_role('region', name='자동 제작·검사', exact=True)
+                    expect(step.get_by_role('alert')).to_contain_text('코스피 (검색 결과 없음)', timeout=timeout)
+                    expect(step.get_by_text('2장면 즐겨찾기 영상 2개 자동 배치 및 저장 완료')).to_be_visible(timeout=timeout)
+                    return
                 expect(page.get_by_role('region', name='자동 제작·검사', exact=True)).to_have_attribute('data-status', 'done', timeout=timeout)
                 # The finished production step is folded; expand it to read the save record.
                 toggle = page.get_by_role('button', name='펼치기 자동 제작·검사', exact=True)
                 if toggle.count(): toggle.click()
                 expect(page.get_by_text('무변경 재조회 검증 완료 · 서버 저장 없음', exact=True)).to_be_visible()
-            automatic = mode in ('duplicate', 'normal', 'backend_restart')
+            automatic = mode in ('duplicate', 'normal', 'backend_restart', 'opening_warning')
             if worker and automatic:
                 expect(waiting.get_by_role('heading', name='Controlled editor: signed in')).to_be_visible(timeout=20000)
                 assert active_tab() == editor_tab_id
                 page.bring_to_front()
-            verified_unchanged(20000)
+            verified_result(20000)
             confirmation = page.get_by_role('checkbox', name='InfoX에서 검토·수정 후 저장했으며, 현재 영상으로 게시합니다')
             if automatic:
                 expect(waiting.get_by_role('heading', name='Controlled editor: signed in')).to_be_visible()
@@ -250,7 +274,7 @@ def scenario(playwright, root, mode, *, extension=None):
                 if mode == 'lost_ack':
                     expect(page.get_by_text('브라우저 이동 결과가 불명확합니다.', exact=False)).to_be_visible()
             page.reload(wait_until='networkidle')
-            verified_unchanged()
+            verified_result()
             page.wait_for_timeout(1200)
             assert len(editor_requests) == (1 if automatic else 0)
             if automatic:
@@ -278,7 +302,8 @@ def scenario(playwright, root, mode, *, extension=None):
                 if mode == 'normal' and not extension:
                     page.screenshot(path=str(root / f'.runtime/infox-phase7-{width}.png'), full_page=True)
             final = store.get(r.id)
-            assert final.asset_save.state == 'unchanged_verified' and final.snapshot == r.snapshot
+            assert final.asset_save.state == ('saved_verified' if warning else 'unchanged_verified')
+            assert final.snapshot == r.snapshot
             assert len(studio_requests) == (0 if mode == 'blocked' else 1)
             assert fake.calls == ['project','generation'] and not unexpected and not errors
             return {'scenario':mode,'passed':True,'editor_requests':count,'remote_writes':0}
@@ -291,10 +316,14 @@ def scenario(playwright, root, mode, *, extension=None):
 
 def main():
     parser = argparse.ArgumentParser()
+    parser.add_argument('--opening-warning', action='store_true', help='Exercise verified favorites with a missing KOSPI video')
     parser.add_argument('--extension', action='store_true', help='Run the installed-extension flow in an isolated Edge profile')
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[1]
     with sync_playwright() as playwright:
+        if args.opening_warning:
+            print(scenario(playwright, root, 'opening_warning', extension=root / 'edge-extension' if args.extension else None))
+            return
         if args.extension:
             for mode in ('normal', 'closed', 'lost_ack'):
                 print(scenario(playwright, root, mode, extension=root / 'edge-extension'))

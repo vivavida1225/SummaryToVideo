@@ -16,7 +16,7 @@ from .tracking import task_event, verify_draft
 from .asset_models import AssetAudit, AssetPolicy
 from .assets import audit_assets
 from .planner import prepare_plan
-from .plan_models import ReplacementPlan, PreservationChecks
+from .plan_models import ReplacementPlan, PreservationChecks, independent_opening
 from .saving import save_plan
 from .save_store import SAVE_STAGES
 
@@ -195,8 +195,12 @@ class RunManager:
             if not verify_draft(r, state).ready:
                 report = AssetAudit(state='needs_attention', audited_at=now(), error_code='draft_changed')
             else:
+                policy = r.replacement_plan.policy
+                slots = 'legacy'
+                if policy.independent_market_close and policy.by_scene and r.snapshot.market_close_date:
+                    slots = 'optional' if independent_opening(r) else 'required'
                 report = audit_assets(state, template_id=r.snapshot.settings.template_id,
-                    policy=AssetPolicy(inspect_companies=not r.replacement_plan.policy.by_scene),
+                    policy=AssetPolicy(inspect_companies=not policy.by_scene, opening_slots=slots),
                     run_id=r.id, video_id=r.video_id, verified_replacements=r.favorite_replacements)
         except InfoXError as error:
             code = 'authentication_required' if error.code in ('auth_expired', 'permission_denied', 'configuration_error') else 'read_failed'

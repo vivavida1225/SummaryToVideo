@@ -18,6 +18,7 @@ class PlanError(Exception):
 
 
 class SelectionPolicy(AuditModel):
+    independent_market_close: bool = False  # Keep the original policy for restored runs.
     search: Literal['반도체', '중국 대만 반도체', ''] = '반도체'
     favorites_only: Literal[True] = True
     source: Literal['video'] = 'video'
@@ -63,6 +64,32 @@ class FavoriteCandidate(VideoCandidate):
 
 Market = Literal['KOSPI', 'KOSDAQ']
 MARKETS = ('KOSPI', 'KOSDAQ')
+MarketWarning = Literal['market_close_layout', 'market_close_unavailable']
+CandidateReason = Literal['matched', 'invalid_metadata', 'too_short', 'invalid_url',
+                          'file_unavailable', 'selection_changed', 'not_probed']
+
+
+class MarketCandidateCheck(AuditModel):
+    created_at: str | None = None
+    frames: int | None = None
+    reason: CandidateReason
+
+
+class MarketAttempt(AuditModel):
+    market: Market
+    phase: Literal['plan', 'save']
+    searched_at: str
+    required_frames: int
+    result_count: int
+    matched_count: int
+    candidates: tuple[MarketCandidateCheck, ...]
+    reason: CandidateReason | Literal['empty', 'title_mismatch', 'api_error', 'authentication_required', 'invalid_page']
+
+
+def independent_opening(run):
+    policy = run.replacement_plan.policy
+    return (policy.independent_market_close and policy.by_scene and run.snapshot.market_close_date is not None
+            and run.snapshot.settings.auto_replace and len(run.snapshot.scenes) > 1)
 
 
 class MarketCloseCandidate(VideoCandidate):
@@ -150,13 +177,16 @@ def validate_selection_targets(run, choices, market_close):
 
 def market_close_targets(audit):
     targets = tuple(item for item in audit.items if item.scene_index == 0)
-    if (len(targets) != len(MARKETS) or len({item.layer_id for item in targets}) != len(MARKETS)
+    if (any(issue.scene_index == 0 and issue.code != 'metadata_unreadable' for issue in audit.issues)
+            or len(targets) != len(MARKETS) or len({item.layer_id for item in targets}) != len(MARKETS)
             or any(item.item_index not in (None, 0) for item in targets)):
         raise PlanError('market_close_layout', scene=1)
     return targets
 
 
 def market_targets_match(run, placements):
+    if run.replacement_plan.market_close_warning:
+        return independent_opening(run) and not placements
     if run.snapshot.market_close_date is None:
         return not placements
     return (tuple(p.candidate.market for p in placements) == MARKETS
@@ -186,6 +216,9 @@ class ReplacementPlan(AuditModel):
     search_evidence: SearchEvidence | None = None
     market_close: tuple[MarketClosePlacement, ...] = ()
     market_close_issues: tuple[Market, ...] = ()
+    market_close_warning: MarketWarning | None = None
+    market_close_attempts: tuple[MarketAttempt, ...] = ()
+    favorites_fingerprint: str | None = Field(default=None, pattern=r'^[0-9a-f]{64}$')
     checks: PreservationChecks = Field(default_factory=PreservationChecks)
     checked_at: str | None = None
     error_code: Literal['audit_required', 'source_changed', 'draft_changed', 'candidates_empty',
@@ -197,6 +230,8 @@ class ReplacementPlan(AuditModel):
 
     @model_validator(mode='after')
     def ready_has_evidence(self):
+        if self.market_close_warning and (self.market_close or any(c.target.scene_index == 0 for c in self.selections)):
+            raise ValueError('opening must be untouched')
         if self.state == 'ready' and (not self.selections or not self.source_version or not self.source_fingerprint
                 or not self.result_fingerprint or not self.checked_at
                 or (any(isinstance(c.candidate, FavoriteCandidate) for c in self.selections) and not self.search_evidence)
