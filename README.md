@@ -4,8 +4,9 @@ HTML 시황을 장면별 평문으로 변환하고 Gemini 또는 GPT로 1분 영
 
 ## 실행
 
-새 컴퓨터에서는 먼저 **`install.cmd`**를 실행해 의존성을 준비할 수 있습니다. Node.js·Python을 미리 설치할 필요는 없습니다.
+새 컴퓨터에서는 먼저 **`install.cmd`**를 실행해 Git·Node.js·Python과 의존성을 준비할 수 있습니다.
 
+- 설치된 Git 2.31 이상을 재사용합니다. 사용할 수 있는 Git이 없으면 공식 MinGit ZIP의 SHA-256을 검증하고 프로젝트의 `.tools/git/`에 설치합니다. 관리자 권한과 전역 PATH 변경이 필요하지 않습니다.
 - 프로젝트 전용 Python 3.14.7과 Node.js 24.21.0의 설치 여부·버전을 확인하고, 없거나 버전이 맞지 않으면 다운로드하여 설치합니다.
 - Python 가상 환경과 `requirements.txt` 패키지, 프런트엔드 npm 패키지를 준비하고 필요한 경우 화면을 빌드합니다. `.venv`의 Python 버전·기본 경로·실행 상태가 프로젝트 기준과 다르면 기존 패키지를 지우고 환경을 새로 생성합니다. 같은 기준의 정상 환경은 재사용합니다.
 - 런타임은 `.tools/`, Python 패키지는 `.venv/`, 프런트엔드 패키지는 `frontend/node_modules/`에 설치됩니다. 시스템에 설치된 Node·Python이나 전역 PATH는 변경하지 않습니다.
@@ -23,6 +24,20 @@ HTML 시황을 장면별 평문으로 변환하고 Gemini 또는 GPT로 1분 영
 시작과 종료를 하나의 파일로 처리하려면 **`toggle.cmd`**를 실행하세요. 서버가 꺼져 있으면 시작하고 브라우저를 열며, 켜져 있으면 정상 종료합니다. 시작 중인 서버는 준비 완료를 기다린 뒤 종료합니다. 기존 `start.cmd`와 `stop.cmd`도 계속 사용할 수 있습니다.
 
 최초 환경 준비에는 인터넷 연결이 필요합니다. 화면과 HTML 변환은 로컬에서 동작하며, 압축할 때 직렬화된 뉴스 본문을 선택한 모델의 공급자에게 전송합니다. InfoX 제작과 게시는 각각 사용자가 시작합니다. 업로드가 확인되면 공유 링크가 Windows 클립보드에 자동 복사됩니다.
+
+## Windows에서 업데이트
+
+1. 진행 중인 작업을 마치고 **`stop.cmd`**로 앱 서버를 종료합니다.
+2. 프로젝트 폴더의 **`update.cmd`**를 실행합니다. 공개 GitHub 저장소의 `master`를 가져오고 필요한 패키지 설치와 화면 빌드를 확인합니다. 정상 가상 환경과 런타임은 재사용합니다.
+3. 완료 메시지가 나오면 **`start.cmd`**로 앱을 다시 시작하고, 기존 브라우저 탭을 사용한다면 새로고침합니다.
+
+ZIP으로 설치한 폴더는 처음 한 번 전환해야 합니다. 기존 폴더에 `update.cmd`가 없으면 전달받은 `SummaryToVideo-update-bootstrap.zip`을 **기존 프로젝트 폴더 밖에** 풀고 그 안의 `update.cmd`를 실행합니다. 기존 프로젝트 폴더 경로와 그 설치에 사용한 GitHub ZIP 경로를 입력합니다. ZIP이 없으면 배포자가 알려준 40자리 커밋 SHA를 입력할 수 있습니다. 기존 설치에 이미 `update.cmd`가 있으면 그 파일에서 원본 ZIP 또는 SHA만 지정하면 됩니다. 전환이 끝나면 기존 폴더의 `update.cmd`를 사용합니다. `.env`, `.runtime`의 설정, `outputs`는 기존 폴더에 보존됩니다.
+
+추적 중인 파일에 로컬 변경이 있거나 새 소스와 로컬 파일이 충돌하면 업데이트가 중단되고 해당 경로가 표시됩니다. 변경한 소스나 설정을 배포본과 대조한 뒤 다시 실행하세요. 소스 반영 뒤 설치나 빌드가 실패한 경우에도 `update.cmd`를 다시 실행하면 실행 환경 준비를 재시도합니다. 소스 업데이트 로그는 `.runtime/update.log`, 설치·빌드 로그는 `.runtime/launcher.log`에 남습니다.
+
+터미널이나 자동화에서는 `update.cmd -NoPause`를 사용하세요. ZIP 전환에는 `-SourceZip "C:\경로\원본.zip"` 또는 `-SourceCommit <40자리 SHA>`를 추가합니다. 프로젝트 밖의 전환 스크립트에서는 `-ProjectFolder "C:\경로\SummaryToVideo"`도 지정합니다.
+
+배포자는 프로젝트 루트에서 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/package-update-bootstrap.ps1`을 실행해 `.runtime/SummaryToVideo-update-bootstrap.zip`을 만듭니다. 업데이트 기능이 공개 `master`에 반영된 후 기존 ZIP 사용자에게 이 묶음을 한 번 전달합니다.
 
 ## myasset 원문 불러오기
 

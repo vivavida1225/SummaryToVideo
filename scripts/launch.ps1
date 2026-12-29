@@ -16,23 +16,12 @@ $script:LauncherLog = Join-Path $script:RuntimeDir 'launcher.log'
 $script:StatePath = Join-Path $script:RuntimeDir 'server.json'
 $script:PythonVersion = '3.14.7'
 $script:NodeVersion = '24.21.0'
+. (Join-Path $PSScriptRoot 'project-git.ps1')
 
 function Write-LauncherLog {
     param([string]$Message)
     $timestamp = [DateTime]::Now.ToString('yyyy-MM-dd HH:mm:ss.fff')
     Add-Content -LiteralPath $script:LauncherLog -Encoding UTF8 -Value "[$timestamp] $Message"
-}
-
-function Get-StringSha256 {
-    param([string]$Text)
-    $algorithm = [System.Security.Cryptography.SHA256]::Create()
-    try {
-        $bytes = [System.Text.Encoding]::UTF8.GetBytes($Text)
-        return ([BitConverter]::ToString($algorithm.ComputeHash($bytes))).Replace('-', '').ToLowerInvariant()
-    }
-    finally {
-        $algorithm.Dispose()
-    }
 }
 
 function Get-TreeFingerprint {
@@ -63,41 +52,6 @@ function Write-Stamp {
     Set-Content -LiteralPath $Path -Encoding ASCII -NoNewline -Value $Value
 }
 
-function ConvertTo-ProcessArgument {
-    param([AllowEmptyString()][string]$Argument)
-    if ($Argument.Length -gt 0 -and $Argument -notmatch '[\s"]') {
-        return $Argument
-    }
-    $builder = New-Object System.Text.StringBuilder
-    [void]$builder.Append('"')
-    $backslashes = 0
-    foreach ($character in $Argument.ToCharArray()) {
-        if ($character -eq '\') {
-            $backslashes++
-            continue
-        }
-        if ($character -eq '"') {
-            if ($backslashes -gt 0) {
-                [void]$builder.Append((('\' * ($backslashes * 2)) -join ''))
-            }
-            [void]$builder.Append('\')
-            [void]$builder.Append('"')
-            $backslashes = 0
-            continue
-        }
-        if ($backslashes -gt 0) {
-            [void]$builder.Append((('\' * $backslashes) -join ''))
-            $backslashes = 0
-        }
-        [void]$builder.Append($character)
-    }
-    if ($backslashes -gt 0) {
-        [void]$builder.Append((('\' * ($backslashes * 2)) -join ''))
-    }
-    [void]$builder.Append('"')
-    return $builder.ToString()
-}
-
 function Invoke-LoggedCommand {
     param(
         [string]$FilePath,
@@ -106,42 +60,16 @@ function Invoke-LoggedCommand {
         [string]$Description
     )
     Write-LauncherLog "$Description 시작"
-    $argumentLine = (($Arguments | ForEach-Object { ConvertTo-ProcessArgument $_ }) -join ' ')
-    $startInfo = New-Object System.Diagnostics.ProcessStartInfo
-    $startInfo.FileName = $FilePath
-    $startInfo.Arguments = $argumentLine
-    $startInfo.WorkingDirectory = $WorkingDirectory
-    $startInfo.UseShellExecute = $false
-    $startInfo.CreateNoWindow = $true
-    $startInfo.RedirectStandardOutput = $true
-    $startInfo.RedirectStandardError = $true
-    $utf8 = New-Object System.Text.UTF8Encoding($false)
-    $startInfo.StandardOutputEncoding = $utf8
-    $startInfo.StandardErrorEncoding = $utf8
+    $startInfo = New-ProjectProcessStartInfo $FilePath $Arguments $WorkingDirectory
     $startInfo.EnvironmentVariables['PYTHONUTF8'] = '1'
     $startInfo.EnvironmentVariables['PYTHONIOENCODING'] = 'utf-8'
     $commandDirectory = Split-Path -Parent $FilePath
     $startInfo.EnvironmentVariables['PATH'] = $commandDirectory + [System.IO.Path]::PathSeparator + $startInfo.EnvironmentVariables['PATH']
-    $process = New-Object System.Diagnostics.Process
-    $process.StartInfo = $startInfo
-    try {
-        if (-not $process.Start()) {
-            throw "$Description 프로세스를 시작하지 못했습니다."
-        }
-        $stdoutTask = $process.StandardOutput.ReadToEndAsync()
-        $stderrTask = $process.StandardError.ReadToEndAsync()
-        $process.WaitForExit()
-        $stdout = $stdoutTask.Result
-        $stderr = $stderrTask.Result
-        $exitCode = $process.ExitCode
-    }
-    finally {
-        $process.Dispose()
-    }
-    if ($stdout) { Add-Content -LiteralPath $script:LauncherLog -Encoding UTF8 -Value $stdout.TrimEnd() }
-    if ($stderr) { Add-Content -LiteralPath $script:LauncherLog -Encoding UTF8 -Value $stderr.TrimEnd() }
-    if ($exitCode -ne 0) {
-        throw "$Description 실패 (종료 코드 $exitCode). 로그: $script:LauncherLog"
+    $result = Invoke-ProjectProcess $startInfo
+    if ($result.Output) { Add-Content -LiteralPath $script:LauncherLog -Encoding UTF8 -Value $result.Output.TrimEnd() }
+    if ($result.Error) { Add-Content -LiteralPath $script:LauncherLog -Encoding UTF8 -Value $result.Error.TrimEnd() }
+    if ($result.ExitCode -ne 0) {
+        throw "$Description 실패 (종료 코드 $($result.ExitCode)). 로그: $script:LauncherLog"
     }
     Write-LauncherLog "$Description 완료"
 }
@@ -367,6 +295,7 @@ function Ensure-PythonEnvironment {
         Pop-Location
     }
     if ($venvChanged -or -not $importsWork -or (Read-Stamp $stampPath) -ne $dependencyFingerprint) {
+        if (Test-Path -LiteralPath $stampPath) { Remove-Item -LiteralPath $stampPath }
         Invoke-LoggedCommand $venvPython @('-m', 'pip', 'install', '--disable-pip-version-check', '-r', 'requirements.txt') $script:Root 'Python 패키지 확인'
         & $venvPython -c 'import fastapi, uvicorn, google.genai, truststore, backend.server' 2>$null
         if ($LASTEXITCODE -ne 0) {
@@ -390,6 +319,7 @@ function Ensure-Frontend {
     $dependenciesStamp = Join-Path $script:RuntimeDir 'frontend-dependencies.sha256'
     $vitePath = Join-Path $frontendDir 'node_modules/vite/bin/vite.js'
     if ((Read-Stamp $dependenciesStamp) -ne $dependenciesFingerprint -or -not (Test-Path -LiteralPath $vitePath -PathType Leaf)) {
+        if (Test-Path -LiteralPath $dependenciesStamp) { Remove-Item -LiteralPath $dependenciesStamp }
         Invoke-LoggedCommand $npmCmd @('ci', '--no-audit', '--no-fund') $frontendDir '프런트엔드 패키지 확인'
         Write-Stamp $dependenciesStamp $dependenciesFingerprint
     }
@@ -399,6 +329,7 @@ function Ensure-Frontend {
     $buildStamp = Join-Path $script:RuntimeDir 'frontend-build.sha256'
     $indexPath = Join-Path $frontendDir 'dist/index.html'
     if ((Read-Stamp $buildStamp) -ne $buildFingerprint -or -not (Test-Path -LiteralPath $indexPath -PathType Leaf)) {
+        if (Test-Path -LiteralPath $buildStamp) { Remove-Item -LiteralPath $buildStamp }
         Invoke-LoggedCommand $npmCmd @('run', 'build') $frontendDir '프런트엔드 프로덕션 빌드'
         if (-not (Test-Path -LiteralPath $indexPath -PathType Leaf)) {
             throw '프런트엔드 빌드가 dist/index.html을 만들지 못했습니다.'
@@ -676,22 +607,9 @@ Set-Location -LiteralPath $script:Root
 [System.Net.ServicePointManager]::SecurityProtocol = [System.Net.ServicePointManager]::SecurityProtocol -bor [System.Net.SecurityProtocolType]::Tls12
 
 $mutex = $null
-$ownsMutex = $false
 $failure = $null
 try {
-    $normalizedRoot = ($script:Root).ToLowerInvariant()
-    $mutexName = 'Local\SummaryToVideo-' + (Get-StringSha256 $normalizedRoot).Substring(0, 24)
-    $mutex = New-Object System.Threading.Mutex($false, $mutexName)
-    try {
-        $ownsMutex = $mutex.WaitOne([TimeSpan]::FromMinutes(5))
-    }
-    catch [System.Threading.AbandonedMutexException] {
-        $ownsMutex = $true
-        Write-LauncherLog '이전 실행이 비정상 종료되어 남은 뮤텍스를 인계받았습니다.'
-    }
-    if (-not $ownsMutex) {
-        throw '다른 시작/종료 작업이 끝나기를 기다리는 시간이 초과되었습니다.'
-    }
+    $mutex = Enter-ProjectLock $script:Root
     if ($Stop -and $InstallOnly) {
         throw 'Stop과 InstallOnly는 함께 사용할 수 없습니다.'
     }
@@ -699,6 +617,8 @@ try {
         throw 'Toggle은 Stop 또는 InstallOnly와 함께 사용할 수 없습니다.'
     }
     if ($InstallOnly) {
+        $gitExe = Ensure-ProjectGit $script:Root
+        Write-Output "Git 준비 완료: $gitExe"
         Write-Output 'Python 런타임과 가상 환경, 필수 패키지를 확인합니다...'
         $installedPython = Ensure-PythonEnvironment
         Write-Output "Python 준비 완료: $installedPython"
@@ -724,8 +644,10 @@ catch {
     Write-LauncherLog ("오류: " + $_.Exception.ToString())
 }
 finally {
-    if ($ownsMutex -and $mutex) { $mutex.ReleaseMutex() }
-    if ($mutex) { $mutex.Dispose() }
+    if ($mutex) {
+        $mutex.ReleaseMutex()
+        $mutex.Dispose()
+    }
 }
 
 if ($failure) {
